@@ -1,0 +1,40 @@
+// Entrées de navigation.
+import type { ComponentType, SVGProps } from 'react';
+import {
+  IconeAccueil,
+  IconeAmpoule,
+  IconeBouclier,
+  IconeCalendrier,
+  IconeDrapeau,
+  IconeEuro,
+  IconeListe,
+  IconeLoupe,
+  IconeOutils,
+  IconePlus,
+  IconeReglages,
+} from './Icones.tsx';
+
+export interface EntreeNav {
+  chemin: string;
+  libelle: string;
+  Icone: ComponentType<SVGProps<SVGSVGElement>>;
+}
+
+/** Les cinq entrées de la barre du bas. */
+export const NAV_PRINCIPALE: EntreeNav[] = [
+  { chemin: '/', libelle: 'Accueil', Icone: IconeAccueil },
+  { chemin: '/echeances', libelle: 'Échéances', Icone: IconeCalendrier },
+  { chemin: '/jalons', libelle: 'Jalons', Icone: IconeDrapeau },
+  { chemin: '/a-faire', libelle: 'À faire', Icone: IconeListe },
+  { chemin: '/plus', libelle: 'Plus', Icone: IconePlus },
+];
+
+/** Les écrans rangés dans « Plus » (et listés directement dans le menu latéral). */
+export const NAV_SECONDAIRE: EntreeNav[] = [
+  { chemin: '/vigilance', libelle: 'Vigilance', Icone: IconeBouclier },
+  { chemin: '/finances', libelle: 'Finances', Icone: IconeEuro },
+  { chemin: '/travaux', libelle: 'Travaux', Icone: IconeOutils },
+  { chemin: '/conseils', libelle: 'Conseils', Icone: IconeAmpoule },
+  { chemin: '/recherche', libelle: 'Recherche', Icone: IconeLoupe },
+  { chemin: '/reglages', libelle: 'Réglages', Icone: IconeReglages },
+];

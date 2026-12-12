@@ -1,0 +1,85 @@
+// Disposition générale : barre d'onglets en bas sur téléphone, menu latéral sur PC.
+import type { ReactNode } from 'react';
+import { NavLink } from 'react-router-dom';
+import { useModeDemo } from '../data/donnees.ts';
+import { NAV_PRINCIPALE, NAV_SECONDAIRE } from './navigation.ts';
+
+function BandeauDemo() {
+  return (
+    <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-medium text-amber-950 dark:bg-amber-900 dark:text-amber-50">
+      Mode démonstration : données fictives
+    </div>
+  );
+}
+
+export function Disposition({ children }: { children: ReactNode }) {
+  const demo = useModeDemo();
+  const menuLateral = [...NAV_PRINCIPALE.filter((e) => e.chemin !== '/plus'), ...NAV_SECONDAIRE];
+  return (
+    <div className="min-h-dvh md:flex">
+      <a
+        href="#contenu"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:m-2 focus:rounded focus:bg-white focus:p-2"
+      >
+        Aller au contenu
+      </a>
+
+      {/* Menu latéral (PC) */}
+      <nav
+        aria-label="Navigation principale"
+        className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col gap-1 border-r border-slate-200 bg-white p-3 md:flex dark:border-slate-800 dark:bg-slate-900"
+      >
+        <p className="px-3 py-4 text-lg font-bold text-teal-800 dark:text-teal-300">FollHome</p>
+        {menuLateral.map(({ chemin, libelle, Icone }) => (
+          <NavLink
+            key={chemin}
+            to={chemin}
+            end={chemin === '/'}
+            className={({ isActive }) =>
+              `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium ${
+                isActive
+                  ? 'bg-teal-50 text-teal-900 dark:bg-teal-950 dark:text-teal-100'
+                  : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`
+            }
+          >
+            <Icone />
+            {libelle}
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="sticky top-0 z-20 pt-[env(safe-area-inset-top)]">{demo && <BandeauDemo />}</div>
+        <main id="contenu" className="mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-28 md:pb-10">
+          {children}
+        </main>
+      </div>
+
+      {/* Barre d'onglets (téléphone) */}
+      <nav
+        aria-label="Navigation principale"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden dark:border-slate-800 dark:bg-slate-900/95"
+      >
+        <ul className="grid grid-cols-5">
+          {NAV_PRINCIPALE.map(({ chemin, libelle, Icone }) => (
+            <li key={chemin}>
+              <NavLink
+                to={chemin}
+                end={chemin === '/'}
+                className={({ isActive }) =>
+                  `flex min-h-14 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+                    isActive ? 'text-teal-700 dark:text-teal-300' : 'text-slate-600 dark:text-slate-400'
+                  }`
+                }
+              >
+                <Icone className="text-xl" />
+                {libelle}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    </div>
+  );
+}
