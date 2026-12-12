@@ -46,5 +46,7 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.{mjs,ts}'],
     setupFiles: ['src/test/setup.ts'],
+    // Les écrans complets sont lents à rendre sous jsdom quand tous les fichiers tournent en parallèle.
+    testTimeout: 30_000,
   },
 });

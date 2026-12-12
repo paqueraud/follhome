@@ -11,3 +11,4 @@ export * from './dates.ts';
 export * from './urgences.ts';
 export * from './ecriture.ts';
 export * from './ajout.ts';
+export * from './entrees.ts';

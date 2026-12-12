@@ -90,6 +90,10 @@ L'adresse `/exec` ne change pas. Ne créez pas de « Nouveau déploiement » : c
   - La date d'un jalon ou d'un point de vigilance devient une formule calée sur un repère de « DATES CLÉS CALCULÉES » (par exemple `=$B$11-2`), ou une date fixe.
   - Une démarche reçoit son repère et son décalage dans « Planification » : les formules existantes calculent ses dates.
   - Aucune formule déjà présente n'est modifiée. Pour annuler un ajout, supprimez la ligne dans le classeur.
+- **Données d'entrée** (version 1.3.0) : les valeurs du bloc « 1. DONNÉES D'ENTRÉE » de « Synthèse » et des « HYPOTHÈSES DE CALENDRIER » de « Jalons ».
+  - Jamais une cellule qui contient une formule.
+  - Les lignes de revenus et charges seulement si l'option est activée dans l'application et que `BLOQUER_REVENUS` ne vaut pas `true`.
+  - Les listes déroulantes du classeur sont reprises dans l'application.
 - À vérifier une fois : si une formule du classeur compte les lignes d'un tableau sur une plage fermée (par exemple `E46:E90`), une ligne ajoutée **après la dernière** n'y entre pas. Préférez des plages ouvertes (`E46:E`).
 
 ## Avec clasp (facultatif)

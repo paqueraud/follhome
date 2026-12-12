@@ -7,6 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { ReponseLire } from '../noyau/modele.ts';
 import { appliquerEcritures, ecrituresDerivees, type DemandeEcriture } from '../noyau/ecriture.ts';
 import { appliquerAjout, type DemandeAjout } from '../noyau/ajout.ts';
+import { appliquerEntree, type DemandeEntree } from '../noyau/entrees.ts';
 import { appelerPost, ErreurScript } from './client.ts';
 import { cleSource, garderDonnees } from './donnees.ts';
 import { estModeDemo, lireReglages } from './reglages.ts';
@@ -21,17 +22,23 @@ export interface EcritureEnAttente {
   derivees?: DemandeEcriture[];
   /** …ou ajout d'une ligne. */
   ajout?: DemandeAjout;
+  /** …ou saisie d'une donnée d'entrée. */
+  entree?: DemandeEntree;
   creeLe: string;
 }
 
 /** Modification locale du mode démonstration. */
-type ModifDemo = DemandeEcriture | { ajout: DemandeAjout };
+type ModifDemo = DemandeEcriture | { ajout: DemandeAjout } | { entree: DemandeEntree };
 
-const libelleDe = (e: EcritureEnAttente) => e.ajout?.libelle ?? e.demande?.libelle ?? '';
+const libelleDe = (e: EcritureEnAttente) => e.ajout?.libelle ?? e.entree?.libelle ?? e.demande?.libelle ?? '';
 
 /** Applique une modification en attente à une réponse ; inchangée si elle n'est plus applicable. */
-function appliquer(r: ReponseLire, e: { derivees?: DemandeEcriture[]; ajout?: DemandeAjout }): ReponseLire {
+function appliquer(
+  r: ReponseLire,
+  e: { derivees?: DemandeEcriture[]; ajout?: DemandeAjout; entree?: DemandeEntree },
+): ReponseLire {
   if (e.ajout) return appliquerAjout(r, e.ajout) ?? r;
+  if (e.entree) return appliquerEntree(r, e.entree) ?? r;
   let x = r;
   for (const d of e.derivees ?? []) x = appliquerEcritures(x, [d]) ?? x;
   return x;
@@ -94,7 +101,9 @@ export function effacerMessage(i: number) {
 /** Superpose aux données lues les modifications encore en attente (ou de démonstration). */
 export function superposer(reponse: ReponseLire, source: string): ReponseLire {
   const modifs = source.startsWith('demo:')
-    ? etat.demo.map((m) => ('ajout' in m ? { ajout: m.ajout } : { derivees: [m] }))
+    ? etat.demo.map((m) =>
+        'ajout' in m ? { ajout: m.ajout } : 'entree' in m ? { entree: m.entree } : { derivees: [m] },
+      )
     : etat.file.filter((e) => e.source === source);
   // Une modification devenue inapplicable (ligne disparue) est ignorée une à une.
   return modifs.reduce(appliquer, reponse);
@@ -105,6 +114,9 @@ const MESSAGES_REFUS: Record<string, string> = {
   cellule_formule: 'Cette cellule contient une formule dans le classeur : modification refusée.',
   colonne_interdite: 'Ce champ ne se modifie pas depuis l’application.',
   occupe: 'Le classeur est occupé : nouvel essai plus tard.',
+  revenus_bloques: 'Revenus et charges non autorisés : modification refusée.',
+  nombre_invalide: 'Valeur numérique refusée par le script.',
+  choix_invalide: 'Cette valeur ne fait pas partie de la liste du classeur.',
   action_inconnue: 'Le script n’est pas à jour : recopiez Code.gs et Noyau.gs puis redéployez.',
   repere_introuvable: 'Le repère choisi n’existe plus dans le classeur : ajout abandonné.',
   categorie_inconnue: 'La catégorie choisie n’existe plus dans « À faire » : ajout abandonné.',
@@ -130,7 +142,9 @@ export async function viderFile(client: QueryClient | null = clientActif): Promi
           reglages.urlScript,
           e.ajout
             ? { action: 'ajouter', jeton: reglages.jeton, ajout: e.ajout }
-            : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
+            : e.entree
+              ? { action: 'saisir', jeton: reglages.jeton, entree: e.entree, revenus: reglages.revenus }
+              : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
         );
         envoyees++;
         // Reporter la modification dans les données gardées pour éviter un retour en arrière à l'écran.
@@ -214,4 +228,24 @@ export function useAjouter() {
 /** Pour les tests. */
 export function reinitialiserEcritures() {
   changer({ file: [], demo: [], messages: [], envoiEnCours: false });
+}
+
+/** Renvoie la fonction de saisie d'une donnée d'entrée (Synthèse, hypothèses de calendrier). */
+export function useSaisir() {
+  const client = useQueryClient();
+  return (entree: DemandeEntree) => {
+    const reglages = lireReglages();
+    if (estModeDemo(reglages)) {
+      changer({ demo: [...etat.demo, { entree }] });
+      return;
+    }
+    const e: EcritureEnAttente = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      source: cleSource(reglages),
+      entree,
+      creeLe: new Date().toISOString(),
+    };
+    changer({ file: [...etat.file, e] });
+    void viderFile(client);
+  };
 }

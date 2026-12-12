@@ -3,6 +3,7 @@
 import type { Cellule, Grille, Statut, StatutTravaux } from './cellules.ts';
 import type { CleChiffre, LigneSynthese } from './synthese.ts';
 import type { Classeur } from './schemas.ts';
+import type { MetaSaisie } from './entrees.ts';
 
 /** Réponse de l'action « lire » du script (et du mode démonstration). */
 export interface ReponseLire {
@@ -14,6 +15,8 @@ export interface ReponseLire {
   principal: Record<string, Grille>;
   travaux: Record<string, Grille>;
   avertissements: string[];
+  /** Formules, formats et listes des cellules de saisie (fournis par le script). */
+  saisies?: MetaSaisie[];
 }
 
 export interface Avertissement {

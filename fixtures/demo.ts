@@ -1014,6 +1014,15 @@ export function creerReponseDemo(aujourdhui: string, options: { revenus?: boolea
     luLe: `${aujourdhui}T07:00:00+01:00`,
     revenus: options.revenus === true,
     principal,
+    // Ce que le script dit des cellules de saisie : formats, listes, formules.
+    saisies: [
+      { onglet: 'Synthèse', ligne: 16, colonne: 2, formule: false, format: '# ##0 €', choix: null },
+      { onglet: 'Synthèse', ligne: 17, colonne: 2, formule: false, format: '# ##0 €', choix: null },
+      { onglet: 'Synthèse', ligne: 24, colonne: 2, formule: false, format: '0.00%', choix: null },
+      { onglet: 'Synthèse', ligne: 25, colonne: 2, formule: false, format: '0', choix: ['15', '20', '25'] },
+      { onglet: 'Synthèse', ligne: 26, colonne: 2, formule: false, format: '0.000%', choix: null },
+      { onglet: 'Jalons', ligne: 5, colonne: 2, formule: true, format: '0', choix: null },
+    ],
     travaux: {
       Suivi: suivi(listePostes),
       Détail: detail(d, listePostes),

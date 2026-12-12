@@ -28,6 +28,9 @@ function versValeursSheets(g: Grille): unknown[][] {
 /** Cellules contenant une formule, par onglet : « ligne:colonne » (base 1). */
 type Formules = Record<string, Set<string>>;
 
+/** Formats de nombre simulés : « onglet!ligne:colonne » → format. */
+const formats: Record<string, string> = { 'Synthèse!24:2': '0.00%', 'Synthèse!26:2': '0.000%' };
+
 function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) {
   const valeurs: Record<string, unknown[][]> = Object.fromEntries(
     Object.entries(onglets).map(([nom, g]) => [nom, versValeursSheets(g)]),
@@ -65,7 +68,13 @@ function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) 
   };
   const feuilles = Object.keys(valeurs).map((nom) => ({
     getName: () => nom,
-    getDataRange: () => ({ getValues: () => valeurs[nom]!.map((l) => [...l]) }),
+    getDataRange: () => ({
+      getValues: () => valeurs[nom]!.map((l) => [...l]),
+      getFormulas: () => f[nom]!.map((l) => [...l]),
+      getNumberFormats: () =>
+        valeurs[nom]!.map((l, i) => l.map((_, k) => formats[`${nom}!${i + 1}:${k + 1}`] ?? 'General')),
+      getDataValidations: () => valeurs[nom]!.map((l) => l.map(() => null)),
+    }),
     getLastColumn: () => largeurDe(nom),
     insertRowAfter: (r: number) => inserer(nom, r),
     insertRowBefore: (r: number) => inserer(nom, r - 1),
@@ -505,6 +514,76 @@ describe('script Apps Script', () => {
       const avant = JSON.stringify(principal().valeurs);
       expect(ajouter({ ...base, ...modif }).erreur).toBe(erreur);
       expect(JSON.stringify(principal().valeurs)).toBe(avant);
+    });
+  });
+
+  describe('saisie des données d’entrée', () => {
+    const synthese = () => s.classeurs['id-principal']!.valeurs['Synthèse']!;
+    const saisir = (entree: Record<string, unknown>, revenus = false) =>
+      s.post({ action: 'saisir', jeton: JETON, entree, revenus });
+    const cle = (onglet: string, libelle: string, v = 'b') =>
+      `${onglet.toLowerCase()}|${libelle.toLowerCase()}|${v}`;
+
+    it('expose les métadonnées de saisie dans la lecture', () => {
+      const r = s.get({ action: 'lire', jeton: JETON });
+      expect(r.saisies).toEqual(
+        expect.arrayContaining([
+          { onglet: 'Synthèse', ligne: 24, colonne: 2, formule: false, format: '0.00%', choix: null },
+        ]),
+      );
+    });
+
+    it('modifie le taux nominal et vide le cache', () => {
+      s.get({ action: 'lire', jeton: JETON });
+      const r = saisir({ cle: cle('Synthèse', 'Taux nominal'), libelle: 'Taux nominal', valeur: 0.0342 });
+      expect(r).toMatchObject({ ok: true, valeur: 0.0342 });
+      expect(synthese()[23]![1]).toBe(0.0342);
+      expect(s.props.GENERATION_CACHE).toBe('1');
+    });
+
+    it('modifie une hypothèse de calendrier (date)', () => {
+      const r = saisir({
+        cle: cle('Jalons', 'Date de la promesse de vente', 'valeur'),
+        libelle: 'Date de la promesse de vente',
+        valeur: '2027-02-01',
+      });
+      expect(r).toMatchObject({ ok: true, valeur: '2027-02-01' });
+    });
+
+    it('refuse une formule, un libellé changé, une valeur invalide, les revenus non demandés', () => {
+      const f = charger(PROPS, { Synthèse: ['17:2'] });
+      expect(
+        f.post({
+          action: 'saisir',
+          jeton: JETON,
+          entree: { cle: cle('Synthèse', 'Apport personnel'), libelle: 'Apport personnel', valeur: 1 },
+        }).erreur,
+      ).toBe('cellule_formule');
+      expect(saisir({ cle: cle('Synthèse', 'Taux nominal'), libelle: 'Autre', valeur: 0.03 }).erreur).toBe(
+        'ligne_modifiee',
+      );
+      expect(
+        saisir({ cle: cle('Synthèse', 'Taux nominal'), libelle: 'Taux nominal', valeur: 'beaucoup' }).erreur,
+      ).toBe('nombre_invalide');
+      expect(
+        saisir({ cle: cle('Synthèse', 'Taux nominal'), libelle: 'Taux nominal', valeur: 5 }).erreur,
+      ).toBe('nombre_invalide');
+      const salaire = {
+        cle: cle('Synthèse', 'Salaire net mensuel – personne A'),
+        libelle: 'Salaire net mensuel – personne A',
+        valeur: 2700,
+      };
+      expect(saisir(salaire).erreur).toBe('revenus_bloques');
+      expect(saisir(salaire, true).ok).toBe(true);
+      const bloque = charger({ ...PROPS, BLOQUER_REVENUS: 'true' });
+      expect(bloque.post({ action: 'saisir', jeton: JETON, entree: salaire, revenus: true }).erreur).toBe(
+        'revenus_bloques',
+      );
+      // Une cellule hors des données d'entrée n'est pas atteignable.
+      expect(
+        saisir({ cle: cle('Synthèse', 'Coût total du crédit'), libelle: 'Coût total du crédit', valeur: 1 })
+          .erreur,
+      ).toBe('ligne_modifiee');
     });
   });
 });

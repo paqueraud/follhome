@@ -1529,12 +1529,219 @@ var Noyau = (function(exports) {
 			principal
 		};
 	}
+	// src/noyau/entrees.ts
+	var ONGLET_SYNTHESE = "Synthèse";
+	var ONGLET_JALONS = "Jalons";
+	var TITRE_DONNEES = "DONNÉES D’ENTRÉE";
+	var TITRE_CALENDRIER = "HYPOTHÈSES DE CALENDRIER";
+	function trouverNom(onglets, nom) {
+		return Object.keys(onglets).find((k) => memeLibelle(k, nom));
+	}
+	function estBlocDonnees(bloc) {
+		if (!bloc) return false;
+		return normaliser(bloc).replace(/^\d+\.\s*/, "").startsWith(normaliser(TITRE_DONNEES));
+	}
+	/** Genre d'une saisie : d'abord le format de la cellule, puis la valeur, puis le libellé. */
+	function genreEntree(libelle, valeur, meta) {
+		if (meta?.choix && meta.choix.length > 0) return "choix";
+		const f = meta?.format ?? "";
+		if (f.includes("%")) return "pourcent";
+		if (/[dj].*[m].*[ya]|[ya].*[m].*[dj]/i.test(f) && !f.includes("#") && !f.includes("0")) return "date";
+		if (f.includes("€") || /eur/i.test(f)) return "montant";
+		if (typeof valeur === "string" && enDate(valeur)) return "date";
+		const n = normaliser(libelle);
+		if (typeof valeur === "number" || enNombre(valeur) !== null || estVide(valeur)) {
+			if (/\btaux\b|%|pourcentage/.test(n) && (valeur === null || Math.abs(Number(enNombre(valeur))) < 1)) return "pourcent";
+			if (/\bdate\b/.test(n)) return "date";
+			if (/durée|duree|\bmois\b|\bans?\b|années|annees|jours|semaines|nombre|\bnb\b|âge|age\b/.test(n)) return "nombre";
+			return "montant";
+		}
+		return "texte";
+	}
+	var cleEntree = (onglet, libelle, variante) => `${normaliser(onglet)}|${normaliser(libelle)}|${variante}`;
+	/** Liste les données d'entrée des onglets fournis, avec ce qui est modifiable. */
+	function entreesModifiables(principal, saisies) {
+		const meta = (onglet, ligne, colonne) => saisies?.find((m) => memeLibelle(m.onglet, onglet) && m.ligne === ligne && m.colonne === colonne);
+		const entrees = [];
+		const nomSynthese = trouverNom(principal, ONGLET_SYNTHESE);
+		const grilleSynthese = nomSynthese ? principal[nomSynthese] : void 0;
+		if (nomSynthese && grilleSynthese) {
+			const col = colonneLibelles(grilleSynthese);
+			for (const l of analyserSynthese(grilleSynthese)) {
+				if (l.genre !== "valeur" || !l.libelle || !estBlocDonnees(l.bloc)) continue;
+				for (const variante of ["b", "c"]) {
+					const valeur = l[variante];
+					if (variante === "c" && estVide(valeur)) continue;
+					const colonne = col + (variante === "b" ? 2 : 3);
+					const m = meta(nomSynthese, l.ligne, colonne);
+					const genre = genreEntree(l.libelle, valeur, m);
+					entrees.push({
+						cle: cleEntree(nomSynthese, l.libelle, variante),
+						onglet: nomSynthese,
+						groupe: "donnees",
+						sousBloc: l.sousBloc,
+						libelle: l.libelle,
+						variante,
+						ligne: l.ligne,
+						colonne,
+						valeur,
+						genre,
+						choix: m?.choix ?? null,
+						modifiable: !m?.formule,
+						formule: !!m?.formule,
+						sensible: l.sensible
+					});
+				}
+			}
+		}
+		const nomJalons = trouverNom(principal, ONGLET_JALONS);
+		const grilleJalons = nomJalons ? principal[nomJalons] : void 0;
+		if (nomJalons && grilleJalons) {
+			const iTitre = grilleJalons.findIndex((l) => l.some((c) => commencePar(c, TITRE_CALENDRIER)));
+			for (let i = iTitre < 0 ? grilleJalons.length : iTitre + 1; i < grilleJalons.length; i++) {
+				const ligne = grilleJalons[i] ?? [];
+				if (ligne.every((c) => estVide(c))) break;
+				if (ligne.some((c) => memeLibelle(c, "N°"))) break;
+				const kValeur = ligne.findIndex((c) => typeof c === "number" || enDate(c) !== null);
+				const kLibelle = ligne.findIndex((c, k) => k !== kValeur && typeof c === "string" && enDate(c) === null && /\p{L}/u.test(c));
+				if (kValeur < 0 || kLibelle < 0) continue;
+				const libelle = String(ligne[kLibelle]).trim();
+				const valeur = ligne[kValeur] ?? null;
+				const m = meta(nomJalons, i + 1, kValeur + 1);
+				entrees.push({
+					cle: cleEntree(nomJalons, libelle, "valeur"),
+					onglet: nomJalons,
+					groupe: "calendrier",
+					sousBloc: "Hypothèses de calendrier",
+					libelle,
+					variante: "valeur",
+					ligne: i + 1,
+					colonne: kValeur + 1,
+					valeur,
+					genre: genreEntree(libelle, valeur, m),
+					choix: m?.choix ?? null,
+					modifiable: !m?.formule,
+					formule: !!m?.formule,
+					sensible: false
+				});
+			}
+		}
+		return entrees;
+	}
+	/**
+	* Contrôle une valeur pour une entrée. Les pourcentages s'échangent en fraction (0,0365),
+	* comme le classeur les stocke ; la saisie « 3,65 » est convertie par `depuisSaisie`.
+	*/
+	function validerEntree(e, brut, revenusAutorises) {
+		if (e.formule) return {
+			ok: false,
+			erreur: "cellule_formule"
+		};
+		if (!e.modifiable) return {
+			ok: false,
+			erreur: "colonne_interdite"
+		};
+		if (e.sensible && !revenusAutorises) return {
+			ok: false,
+			erreur: "revenus_bloques"
+		};
+		if (estVide(brut)) return {
+			ok: true,
+			valeur: null
+		};
+		switch (e.genre) {
+			case "montant":
+			case "nombre":
+			case "pourcent": {
+				const n = enNombre(brut);
+				if (n === null || !Number.isFinite(n) || Math.abs(n) >= 1e10) return {
+					ok: false,
+					erreur: "nombre_invalide"
+				};
+				if (e.genre === "pourcent" && (n < -1 || n > 1)) return {
+					ok: false,
+					erreur: "nombre_invalide"
+				};
+				return {
+					ok: true,
+					valeur: Math.round(n * 1e8) / 1e8
+				};
+			}
+			case "date": {
+				const d = enDate(brut);
+				return d ? {
+					ok: true,
+					valeur: d
+				} : {
+					ok: false,
+					erreur: "date_invalide"
+				};
+			}
+			case "choix": {
+				const v = (e.choix ?? []).find((c) => memeLibelle(c, brut));
+				if (v === void 0) return {
+					ok: false,
+					erreur: "choix_invalide"
+				};
+				const n = enNombre(v);
+				return {
+					ok: true,
+					valeur: typeof e.valeur === "number" && n !== null ? n : v
+				};
+			}
+			default: return {
+				ok: true,
+				valeur: String(brut).slice(0, 500)
+			};
+		}
+	}
+	/** Texte tapé → valeur du classeur (« 3,65 » pour un pourcentage → 0,0365). */
+	function depuisSaisie(genre, texte) {
+		const t = texte.trim();
+		if (!t) return null;
+		if (genre === "pourcent") {
+			const n = enNombre(t.replace("%", ""));
+			return n === null ? t : Math.round(n / 100 * 1e8) / 1e8;
+		}
+		if (genre === "montant" || genre === "nombre") {
+			const n = enNombre(t.replace("€", ""));
+			return n === null ? t : n;
+		}
+		return t;
+	}
+	/** Valeur du classeur → texte pour le champ de saisie. */
+	function versSaisie(genre, v) {
+		if (v === null) return "";
+		if (genre === "pourcent" && typeof v === "number") return String(Math.round(v * 100 * 1e6) / 1e6).replace(".", ",");
+		if (genre === "date") return enDate(v) ?? String(v);
+		if (typeof v === "number") return String(v).replace(".", ",");
+		return String(v);
+	}
+	/** Applique une saisie à une réponse « lire » (affichage immédiat ; le classeur recalcule le reste). */
+	function appliquerEntree(reponse, d) {
+		const e = entreesModifiables(reponse.principal, reponse.saisies).find((x) => x.cle === d.cle);
+		if (!e || !memeLibelle(e.libelle, d.libelle)) return null;
+		const grille = (reponse.principal[e.onglet] ?? []).map((l) => [...l]);
+		const ligne = grille[e.ligne - 1];
+		if (!ligne) return null;
+		while (ligne.length < e.colonne) ligne.push(null);
+		ligne[e.colonne - 1] = d.valeur;
+		return {
+			...reponse,
+			principal: {
+				...reponse.principal,
+				[e.onglet]: grille
+			}
+		};
+	}
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
 	exports.COLONNE_DATE = COLONNE_DATE;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
 	exports.ONGLET_CHARGES = ONGLET_CHARGES;
+	exports.ONGLET_JALONS = ONGLET_JALONS;
+	exports.ONGLET_SYNTHESE = ONGLET_SYNTHESE;
 	exports.REGLES_RAPPEL_DEFAUT = REGLES_RAPPEL_DEFAUT;
 	exports.SCHEMAS = SCHEMAS;
 	exports.SOUS_BLOC_REVENUS = SOUS_BLOC_REVENUS;
@@ -1546,6 +1753,7 @@ var Noyau = (function(exports) {
 	exports.analyserSynthese = analyserSynthese;
 	exports.appliquerAjout = appliquerAjout;
 	exports.appliquerEcritures = appliquerEcritures;
+	exports.appliquerEntree = appliquerEntree;
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
@@ -1558,6 +1766,7 @@ var Noyau = (function(exports) {
 	exports.depuisDemarche = depuisDemarche;
 	exports.depuisJalon = depuisJalon;
 	exports.depuisJour = depuisJour;
+	exports.depuisSaisie = depuisSaisie;
 	exports.depuisVigilance = depuisVigilance;
 	exports.dernierJourOuvre = dernierJourOuvre;
 	exports.ecartJours = ecartJours;
@@ -1572,6 +1781,7 @@ var Noyau = (function(exports) {
 	exports.enStatut = enStatut;
 	exports.enStatutTravaux = enStatutTravaux;
 	exports.enTexte = enTexte;
+	exports.entreesModifiables = entreesModifiables;
 	exports.estOuvert = estOuvert;
 	exports.estOuvre = estOuvre;
 	exports.estTableauConnu = estTableauConnu;
@@ -1579,6 +1789,7 @@ var Noyau = (function(exports) {
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
 	exports.formuleRepere = formuleRepere;
+	exports.genreEntree = genreEntree;
 	exports.groupeRappel = groupeRappel;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
@@ -1605,6 +1816,8 @@ var Noyau = (function(exports) {
 	exports.valeursAjout = valeursAjout;
 	exports.validerAjout = validerAjout;
 	exports.validerEcriture = validerEcriture;
+	exports.validerEntree = validerEntree;
 	exports.versJour = versJour;
+	exports.versSaisie = versSaisie;
 	return exports;
 })({});

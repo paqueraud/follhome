@@ -15,7 +15,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.2.0';
+var VERSION_SCRIPT = '1.3.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -44,6 +44,7 @@ function doPost(e) {
     verifierJeton_(corps.jeton);
     if (corps.action === 'ecrire') return ecrire_(corps);
     if (corps.action === 'ajouter') return ajouter_(corps);
+    if (corps.action === 'saisir') return saisir_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -269,6 +270,7 @@ function lire_(revenusDemandes) {
     principal: principal,
     travaux: travaux,
     avertissements: avertissements,
+    saisies: metaSaisies_(classeurPrincipal_(), principal),
   };
   ecrireCache_(cle, reponse);
   return reponse;
@@ -501,6 +503,112 @@ function ajouter_(corps) {
       lignePlanification: lignePlanif,
       date: date,
     };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Données d'entrée (bloc 1 de « Synthèse », hypothèses de calendrier de « Jalons »)
+// ---------------------------------------------------------------------------
+
+/** Valeurs permises par la liste déroulante d'une cellule, ou null. */
+function choixValidation_(validation) {
+  if (!validation) return null;
+  try {
+    var type = validation.getCriteriaType();
+    var criteres = validation.getCriteriaValues();
+    var valeurs = null;
+    if (type === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) valeurs = criteres[0];
+    else if (type === SpreadsheetApp.DataValidationCriteria.VALUE_IN_RANGE) {
+      valeurs = [].concat.apply([], criteres[0].getValues());
+    }
+    if (!valeurs) return null;
+    var liste = valeurs
+      .map(function (v) {
+        return String(v).trim();
+      })
+      .filter(function (v) {
+        return v !== '';
+      });
+    return liste.length ? liste.slice(0, 100) : null;
+  } catch (x) {
+    return null;
+  }
+}
+
+/**
+ * Formules, formats et listes des cellules de saisie. Trois lectures par onglet concerné.
+ * En cas d'échec, renvoie ce qui a pu être lu : l'application considère alors les cellules
+ * comme saisissables, et le script refera le contrôle de formule avant d'écrire.
+ */
+function metaSaisies_(classeur, principal) {
+  var resultat = [];
+  if (!classeur) return resultat;
+  var entrees = Noyau.entreesModifiables(principal, undefined);
+  var parOnglet = {};
+  entrees.forEach(function (e) {
+    (parOnglet[e.onglet] = parOnglet[e.onglet] || []).push(e);
+  });
+  Object.keys(parOnglet).forEach(function (nom) {
+    try {
+      var feuille = trouverFeuille_(classeur, nom);
+      if (!feuille) return;
+      var plage = feuille.getDataRange();
+      var formules = plage.getFormulas();
+      var formats = plage.getNumberFormats();
+      var validations = plage.getDataValidations();
+      parOnglet[nom].forEach(function (e) {
+        var r = e.ligne - 1;
+        var c = e.colonne - 1;
+        resultat.push({
+          onglet: nom,
+          ligne: e.ligne,
+          colonne: e.colonne,
+          formule: !!(formules[r] && formules[r][c]),
+          format: (formats[r] && formats[r][c]) || null,
+          choix: choixValidation_(validations[r] && validations[r][c]),
+        });
+      });
+    } catch (x) {
+      // métadonnées facultatives
+    }
+  });
+  return resultat;
+}
+
+function saisir_(corps) {
+  var classeur = classeurPrincipal_();
+  if (!classeur) throw erreur_('classeur_non_configure');
+  var d = corps.entree || {};
+  if (typeof d.cle !== 'string' || typeof d.libelle !== 'string') throw erreur_('cle_manquante');
+  var revenus = revenusAutorises_(corps.revenus === true);
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var fuseau = classeur.getSpreadsheetTimeZone();
+    var principal = {};
+    [Noyau.ONGLET_SYNTHESE, Noyau.ONGLET_JALONS].forEach(function (nom) {
+      var f = trouverFeuille_(classeur, nom);
+      if (f) principal[f.getName()] = grilleConvertie_(f, fuseau);
+    });
+    var entrees = Noyau.entreesModifiables(principal, metaSaisies_(classeur, principal));
+    var e = entrees.filter(function (x) {
+      return x.cle === d.cle;
+    })[0];
+    if (!e || !Noyau.memeLibelle(e.libelle, d.libelle)) throw erreur_('ligne_modifiee');
+    var validation = Noyau.validerEntree(e, d.valeur === undefined ? null : d.valeur, revenus);
+    if (!validation.ok) throw erreur_(validation.erreur);
+
+    var cellule = trouverFeuille_(classeur, e.onglet).getRange(e.ligne, e.colonne);
+    if (cellule.getFormula()) throw erreur_('cellule_formule'); // double contrôle
+    var v = validation.valeur;
+    if (v === null) cellule.setValue('');
+    else if (e.genre === 'date') cellule.setValue(valeurPourCellule_('date', v));
+    else cellule.setValue(v);
+    SpreadsheetApp.flush();
+    viderCache_();
+    return { ok: true, cle: e.cle, valeur: convertirValeur_(cellule.getValue(), fuseau) };
   } finally {
     verrou.releaseLock();
   }

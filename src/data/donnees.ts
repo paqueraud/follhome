@@ -7,6 +7,7 @@ import { superposer, useEtatEcritures } from './ecritures.ts';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { construireModele } from '../noyau/analyse.ts';
 import { contexteAjout, type ContexteAjout } from '../noyau/ajout.ts';
+import { entreesModifiables, type Entree } from '../noyau/entrees.ts';
 import type { Modele, ReponseLire } from '../noyau/modele.ts';
 import { lireScript } from './client.ts';
 import { estModeDemo, useReglages, type Reglages } from './reglages.ts';
@@ -86,6 +87,25 @@ export function useContexteAjout() {
     [source, file, demo],
   );
   return useQuery<ReponseLire, Error, ContexteAjout>({
+    queryKey: ['lire', source],
+    queryFn: () => lireDonnees(r),
+    select,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+}
+
+/** Données d'entrée modifiables (Synthèse, hypothèses de calendrier), saisies en attente comprises. */
+export function useEntrees() {
+  const r = useReglages();
+  const source = cleSource(r);
+  const { file, demo } = useEtatEcritures();
+  const select = useCallback(
+    (d: ReponseLire) => entreesModifiables(superposer(d, source).principal, d.saisies),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, file, demo],
+  );
+  return useQuery<ReponseLire, Error, Entree[]>({
     queryKey: ['lire', source],
     queryFn: () => lireDonnees(r),
     select,
