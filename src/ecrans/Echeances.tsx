@@ -82,8 +82,13 @@ export default function Echeances() {
     return [...vus.values()].sort((a, b) => a.localeCompare(b, 'fr'));
   }, [elements]);
 
-  if (isPending) return <Chargement />;
-  if (error) return <Erreur message={`Lecture impossible : ${error.message}`} />;
+  // Les données gardées restent affichées même si l'actualisation échoue (hors connexion).
+  if (!m)
+    return isPending && !error ? (
+      <Chargement />
+    ) : (
+      <Erreur message={`Lecture impossible : ${error?.message ?? ''}`} />
+    );
 
   const garde = (e: ElementSuivi) =>
     types.has(e.type) &&

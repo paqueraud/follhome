@@ -17,7 +17,9 @@ import path from 'node:path';
 
 // Motifs construits par morceaux pour que ce fichier ne se signale pas lui-même.
 const HOTE_SCRIPT = ['script', 'google', 'com'].join('\\.');
-const MOTIF_SCRIPT = new RegExp(HOTE_SCRIPT + '/macros/', 'i');
+// Adresse réelle d'un déploiement : identifiant d'au moins 20 caractères après /macros/s/.
+// Le modèle « https://script.google.com/macros/s/…/exec » reste permis dans la documentation.
+const MOTIF_SCRIPT = new RegExp(HOTE_SCRIPT + '/macros/s/[A-Za-z0-9_-]{20,}', 'i');
 
 // Identifiant Google : 44 caractères [A-Za-z0-9_-], isolé (pas collé à d'autres
 // caractères d'identifiant ou de base64, pour ne pas confondre avec les empreintes

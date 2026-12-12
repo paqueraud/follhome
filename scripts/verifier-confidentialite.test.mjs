@@ -19,8 +19,13 @@ describe('garde-fou : contenu', () => {
   });
 
   it('signale une adresse de script Apps Script', () => {
-    const p = analyserTexte('a.ts', `https://${hote}/macros/s/abc/exec`);
+    const p = analyserTexte('a.ts', `https://${hote}/macros/s/AKfy${'x9_Z'.repeat(15)}/exec`);
     expect(p.some((x) => x.motif === 'adresse de script Apps Script')).toBe(true);
+  });
+
+  it('laisse passer le modèle d’adresse de la documentation', () => {
+    expect(analyserTexte('a.md', `https://${hote}/macros/s/…/exec`)).toEqual([]);
+    expect(analyserTexte('a.ts', `'https://${hote}/macros/s/'`)).toEqual([]);
   });
 
   it('signale une adresse de courriel', () => {
@@ -46,7 +51,9 @@ describe('garde-fou : contenu', () => {
 
   it('contrôle quand même le package-lock pour les adresses de script et les liens /d/', () => {
     expect(analyserTexte('package-lock.json', `auteur${arobase}domaine.fr`)).toEqual([]);
-    expect(analyserTexte('package-lock.json', `https://${hote}/macros/s/x/exec`)).not.toEqual([]);
+    expect(
+      analyserTexte('package-lock.json', `https://${hote}/macros/s/AKfy${'x9_Z'.repeat(15)}/exec`),
+    ).not.toEqual([]);
     expect(analyserTexte('package-lock.json', `/d/${faux44}`)).not.toEqual([]);
   });
 

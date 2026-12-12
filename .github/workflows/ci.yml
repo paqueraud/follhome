@@ -40,6 +40,9 @@ jobs:
       - name: Tests
         run: npm test
 
+      - name: Noyau du script à jour
+        run: npm run script:verifier-noyau
+
       - name: Construction
         run: npm run build
 

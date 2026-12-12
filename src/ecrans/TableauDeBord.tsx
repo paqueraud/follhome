@@ -202,8 +202,13 @@ function Budget({ m }: { m: Modele }) {
 export default function TableauDeBord() {
   const { data: m, isPending, error } = useModele();
   const aujourdhui = aujourdhuiParis();
-  if (isPending) return <Chargement />;
-  if (error) return <Erreur message={`Lecture impossible : ${error.message}`} />;
+  // Les données gardées restent affichées même si l'actualisation échoue (hors connexion).
+  if (!m)
+    return isPending && !error ? (
+      <Chargement />
+    ) : (
+      <Erreur message={`Lecture impossible : ${error?.message ?? ''}`} />
+    );
   return (
     <div className="space-y-4">
       <header>

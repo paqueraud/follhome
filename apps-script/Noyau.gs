@@ -1,0 +1,1152 @@
+// FICHIER GÉNÉRÉ par « npm run script:noyau » à partir de src/noyau/. Ne pas modifier à la main.
+// Noyau partagé avec l'application : lecture des onglets, confidentialité, dates, urgences.
+var Noyau = (function(exports) {
+	Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
+	// src/noyau/libelles.ts
+	/**
+	* Met un libellé sous une forme comparable :
+	* minuscules, espaces (y compris insécables) réduites à une seule,
+	* apostrophes droites et typographiques confondues, guillemets retirés,
+	* espaces de début et de fin retirées.
+	*/
+	function normaliser(texte) {
+		if (texte === null || texte === void 0) return "";
+		return String(texte).toLowerCase().replace(/[\u2018\u2019\u201A\u201B\u2032\u00B4`]/g, "'").replace(/[\u00AB\u00BB"\u201C\u201D\u201E\u201F\u2039\u203A]/g, " ").replace(/[\s\u00A0\u202F\u2007\u2009\u200B]+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim();
+	}
+	function memeLibelle(a, b) {
+		return normaliser(a) === normaliser(b);
+	}
+	function commencePar(texte, debut) {
+		return normaliser(texte).startsWith(normaliser(debut));
+	}
+	// src/noyau/cellules.ts
+	var STATUTS = [
+		"À faire",
+		"En cours",
+		"Fait",
+		"Sans objet"
+	];
+	var STATUTS_TRAVAUX = [
+		"À chiffrer",
+		"Devis demandé",
+		"Devis signé",
+		"En cours",
+		"Terminé",
+		"Abandonné"
+	];
+	var ISO = /^(\d{4})-(\d{2})-(\d{2})/;
+	var FR = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+	function estVide(c) {
+		return c === null || c === void 0 || typeof c === "string" && c.trim() === "";
+	}
+	function enTexte(c) {
+		if (estVide(c)) return null;
+		return String(c).trim();
+	}
+	function enNombre(c) {
+		if (estVide(c)) return null;
+		if (typeof c === "number") return Number.isFinite(c) ? c : null;
+		if (typeof c === "boolean") return null;
+		const texte = String(c).replace(/[\s\u00A0\u202F\u20AC]/g, "");
+		const pourcent = texte.endsWith("%");
+		const n = Number(texte.replace("%", "").replace(",", "."));
+		if (!Number.isFinite(n)) return null;
+		return pourcent ? n / 100 : n;
+	}
+	function dateValide(a, m, j) {
+		const d = new Date(Date.UTC(a, m - 1, j));
+		if (d.getUTCFullYear() !== a || d.getUTCMonth() !== m - 1 || d.getUTCDate() !== j) return null;
+		return `${String(a).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(j).padStart(2, "0")}`;
+	}
+	/** Renvoie une date aaaa-mm-jj, ou null si la cellule n'est pas une date. */
+	function enDate(c) {
+		if (estVide(c) || typeof c !== "string") return null;
+		const t = c.trim();
+		let m = ISO.exec(t);
+		if (m) return dateValide(Number(m[1]), Number(m[2]), Number(m[3]));
+		m = FR.exec(t);
+		if (m) return dateValide(Number(m[3]), Number(m[2]), Number(m[1]));
+		return null;
+	}
+	function depuisListe(liste, c) {
+		const n = normaliser(c);
+		if (!n) return null;
+		return liste.find((s) => normaliser(s) === n) ?? null;
+	}
+	function enStatut(c) {
+		return depuisListe(STATUTS, c);
+	}
+	function enStatutTravaux(c) {
+		return depuisListe(STATUTS_TRAVAUX, c);
+	}
+	/** Un élément est ouvert tant qu'il n'est ni « Fait » ni « Sans objet ». Sans statut : ouvert. */
+	function estOuvert(statut) {
+		return statut !== "Fait" && statut !== "Sans objet";
+	}
+	// src/noyau/schemas.ts
+	var c = (cle, libelle, options = {}) => ({
+		cle,
+		libelle,
+		...options
+	});
+	var SCHEMAS = {
+		jalons: {
+			classeur: "principal",
+			onglet: "Jalons",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("date", "Date", { requise: true }),
+				c("libelle", "Jalon", { requise: true }),
+				c("responsable", "Responsable"),
+				c("statut", "Statut", { requise: true }),
+				c("alerte", "Alerte"),
+				c("commentFaire", "Comment faire"),
+				c("regle", "Règle ou délai à respecter"),
+				c("controle", "Contrôle de cohérence")
+			],
+			modifiables: ["statut"]
+		},
+		aFaire: {
+			classeur: "principal",
+			onglet: "À faire",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("categorie", "Catégorie"),
+				c("libelle", "À faire", { requise: true }),
+				c("statut", "Statut", { requise: true }),
+				c("dateCible", "Date cible"),
+				c("alerte", "Alerte"),
+				c("faitLe", "Fait le"),
+				c("notes", "Notes")
+			],
+			modifiables: [
+				"statut",
+				"faitLe",
+				"notes"
+			]
+		},
+		planification: {
+			classeur: "principal",
+			onglet: "Planification",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("dateCible", "Date cible"),
+				c("libelle", "À faire"),
+				c("responsable", "Responsable"),
+				c("statut", "Statut"),
+				c("alerte", "Alerte"),
+				c("avecQui", "Avec qui"),
+				c("commentFaire", "Comment faire"),
+				c("impact", "Impact si ce n’est pas fait à temps", { debut: true }),
+				c("repere", "Repère"),
+				c("decalage", "Décalage", { debut: true })
+			],
+			modifiables: []
+		},
+		vigilance: {
+			classeur: "principal",
+			onglet: "Points de vigilance",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("echeance", "Échéance", { requise: true }),
+				c("libelle", "Point de vigilance", { requise: true }),
+				c("statut", "Statut", { requise: true }),
+				c("alerte", "Alerte"),
+				c("risque", "Risque si on le rate"),
+				c("parade", "Parade"),
+				c("qui", "Qui")
+			],
+			modifiables: ["statut"]
+		},
+		astuces: {
+			classeur: "principal",
+			onglet: "Astuces",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("theme", "Thème"),
+				c("libelle", "Astuce", { requise: true }),
+				c("quand", "Quand"),
+				c("gain", "Gain possible"),
+				c("statut", "Statut"),
+				c("commentFaire", "Comment faire concrètement"),
+				c("vigilance", "Vigilance")
+			],
+			modifiables: ["statut"]
+		},
+		divers: {
+			classeur: "principal",
+			onglet: "Divers",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "libelle",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("theme", "Thème"),
+				c("libelle", "Idée ou recommandation", { requise: true }),
+				c("priorite", "Priorité"),
+				c("pourquoi", "Pourquoi"),
+				c("comment", "Comment s’y prendre")
+			],
+			modifiables: []
+		},
+		echeancier: {
+			classeur: "principal",
+			onglet: "Échéancier",
+			premiere: "N°",
+			cles: ["n"],
+			colonneLibelle: "date",
+			colonnes: [
+				c("n", "N°", { requise: true }),
+				c("date", "Date", { requise: true }),
+				c("phase", "Phase"),
+				c("totalDecaisse", "TOTAL DÉCAISSÉ DANS LE MOIS", { debut: true }),
+				c("capitalRestant", "Capital restant dû", { requise: true })
+			],
+			modifiables: []
+		},
+		suiviLots: {
+			classeur: "travaux",
+			onglet: "Suivi",
+			premiere: "Lot",
+			cles: ["lot"],
+			colonneLibelle: "lot",
+			colonnes: [
+				c("lot", "Lot", { requise: true }),
+				c("enveloppe", "Enveloppe de 1re passe"),
+				c("chiffrage", "Chiffrage détaillé TTC"),
+				c("ecartChiffrage", "Écart (chiffrage", { debut: true }),
+				c("devis", "Devis retenus TTC"),
+				c("ecartDevis", "Écart (devis", { debut: true }),
+				c("facture", "Facturé TTC"),
+				c("paye", "Payé TTC"),
+				c("postes", "Postes"),
+				c("postesTermines", "Postes terminés"),
+				c("avancement", "Avancement")
+			],
+			modifiables: []
+		},
+		detail: {
+			classeur: "travaux",
+			onglet: "Détail",
+			premiere: "Lot",
+			cles: ["lot", "poste"],
+			colonneLibelle: "poste",
+			colonnes: [
+				c("lot", "Lot", { requise: true }),
+				c("poste", "Poste", { requise: true }),
+				c("quantite", "Qté"),
+				c("unite", "Unité"),
+				c("totalTtc", "Total TTC"),
+				c("fournituresHt", "Fournitures HT"),
+				c("mainOeuvreHt", "Main-d’œuvre HT"),
+				c("heures", "Heures"),
+				c("tauxHoraire", "Taux horaire HT"),
+				c("puFourniture", "PU fourniture HT"),
+				c("heuresParUnite", "Heures par unité"),
+				c("metier", "Métier"),
+				c("tva", "TVA"),
+				c("hypothese", "Hypothèse"),
+				c("statut", "Statut", { requise: true }),
+				c("entreprise", "Entreprise", { debut: true }),
+				c("devis", "Devis retenu TTC"),
+				c("facture", "Facturé TTC"),
+				c("paye", "Payé TTC"),
+				c("datePrevue", "Date prévue"),
+				c("notes", "Notes de suivi")
+			],
+			modifiables: [
+				"statut",
+				"entreprise",
+				"devis",
+				"facture",
+				"paye",
+				"datePrevue",
+				"notes"
+			]
+		}
+	};
+	/** Onglets lus mais présentés tels quels (tableaux de référence). */
+	var ONGLETS_REFERENCE = [
+		{
+			classeur: "principal",
+			onglet: "Taux actuels"
+		},
+		{
+			classeur: "principal",
+			onglet: "Frais de notaire"
+		},
+		{
+			classeur: "principal",
+			onglet: "Travaux"
+		},
+		{
+			classeur: "principal",
+			onglet: "Journal"
+		},
+		{
+			classeur: "travaux",
+			onglet: "Synthèse"
+		},
+		{
+			classeur: "travaux",
+			onglet: "Métrés"
+		},
+		{
+			classeur: "travaux",
+			onglet: "Peinture"
+		},
+		{
+			classeur: "travaux",
+			onglet: "Taux"
+		},
+		{
+			classeur: "travaux",
+			onglet: "Journal"
+		}
+	];
+	/** Onglets jamais lus. */
+	var ONGLETS_IGNORES = ["Frise"];
+	/** Onglet lu seulement si l'option « revenus et charges » est active. */
+	var ONGLET_CHARGES = "Charges";
+	// src/noyau/tableaux.ts
+	function correspond(enTete, colonne) {
+		if (estVide(enTete ?? null)) return false;
+		return colonne.debut ? commencePar(enTete, colonne.libelle) : memeLibelle(enTete, colonne.libelle);
+	}
+	function indexer(ligne, schema) {
+		const colonnes = {};
+		for (const col of schema.colonnes) {
+			const i = ligne.findIndex((cel) => correspond(cel, col));
+			if (i >= 0) colonnes[col.cle] = i;
+		}
+		return colonnes;
+	}
+	/**
+	* Cherche la ligne d'en-têtes : la première ligne qui contient le libellé de la
+	* première colonne et au moins un autre libellé du schéma.
+	*/
+	function trouverLigneEnTetes(grille, schema) {
+		const premiere = schema.colonnes.find((col) => memeLibelle(col.libelle, schema.premiere));
+		for (let i = 0; i < grille.length; i++) {
+			const ligne = grille[i] ?? [];
+			if (!ligne.some((cel) => memeLibelle(cel, schema.premiere))) continue;
+			if (Object.keys(indexer(ligne, schema)).filter((cle) => cle !== premiere?.cle).length >= 1) return i;
+		}
+		return -1;
+	}
+	/** Lit un tableau. Renvoie null si la ligne d'en-têtes est introuvable. */
+	function lireTableau(grille, schema) {
+		const iEnTetes = trouverLigneEnTetes(grille, schema);
+		if (iEnTetes < 0) return null;
+		const enTetesBruts = grille[iEnTetes] ?? [];
+		const colonnes = indexer(enTetesBruts, schema);
+		const manquantes = schema.colonnes.filter((col) => colonnes[col.cle] === void 0).map((col) => ({
+			cle: col.cle,
+			libelle: col.libelle,
+			requise: col.requise === true
+		}));
+		const indexSchema = new Set(Object.values(colonnes));
+		const enTetes = enTetesBruts.map((cel) => estVide(cel) ? "" : String(cel).trim());
+		const indexCles = schema.cles.map((cle) => colonnes[cle]).filter((i) => i !== void 0);
+		const lignes = [];
+		for (let i = iEnTetes + 1; i < grille.length; i++) {
+			const brut = grille[i] ?? [];
+			if (indexCles.length === 0 || indexCles.every((k) => estVide(brut[k] ?? null))) break;
+			const valeurs = {};
+			for (const [cle, k] of Object.entries(colonnes)) valeurs[cle] = brut[k] ?? null;
+			const autres = {};
+			enTetes.forEach((libelle, k) => {
+				if (libelle && !indexSchema.has(k)) autres[libelle] = brut[k] ?? null;
+			});
+			lignes.push({
+				ligne: i + 1,
+				valeurs,
+				autres
+			});
+		}
+		return {
+			onglet: schema.onglet,
+			ligneEnTetes: iEnTetes + 1,
+			colonnes,
+			enTetes,
+			manquantes,
+			lignes
+		};
+	}
+	/** Cherche une ligne d'un tableau par ses clés (comparaison normalisée). */
+	function trouverLigne(tableau, cles) {
+		return tableau.lignes.find((l) => Object.entries(cles).every(([cle, v]) => normaliser(l.valeurs[cle]) === normaliser(v)));
+	}
+	// src/noyau/synthese.ts
+	var TITRE_REPERE = "TABLEAU DE BORD";
+	/** Libellés du bloc 3 qui révèlent les revenus (comparés en début de libellé). */
+	var LIBELLES_REVENUS = [
+		"Revenus mensuels retenus",
+		"Mensualité maximale",
+		"Reste à vivre",
+		"Écart avec le reste à vivre théorique",
+		"Solde après charges courantes"
+	];
+	/** Sous-bloc des données d'entrée entièrement sensible. */
+	var SOUS_BLOC_REVENUS = "Revenus et charges";
+	/**
+	* Mots qui signalent qu'un sous-titre ouvre un sous-bloc non sensible, et donc
+	* referme le sous-bloc « Revenus et charges ». Sans un tel sous-titre, la zone
+	* sensible court jusqu'au bloc en majuscules suivant (par prudence).
+	*/
+	var MOTS_SOUS_BLOC_NON_SENSIBLE = [
+		"prêt",
+		"pret",
+		"crédit",
+		"credit",
+		"taux",
+		"apport",
+		"projet",
+		"achat",
+		"vente",
+		"relais",
+		"notaire",
+		"assurance",
+		"durée",
+		"frais",
+		"bien",
+		"travaux"
+	];
+	/** Titre de bloc : écrit en majuscules, ou numéroté (« 3. SYNTHÈSE – le crédit passe-t-il ? »). */
+	function estTitreBloc(texte) {
+		if (/^\d+\.\s/.test(texte)) return true;
+		return /\p{L}/u.test(texte) && texte === texte.toUpperCase();
+	}
+	/** Colonne des libellés : celle qui contient « TABLEAU DE BORD », sinon la première. */
+	function colonneLibelles(grille) {
+		for (const ligne of grille) {
+			const i = ligne.findIndex((cel) => memeLibelle(cel, TITRE_REPERE));
+			if (i >= 0) return i;
+		}
+		return 0;
+	}
+	function analyserSynthese(grille) {
+		const col = colonneLibelles(grille);
+		const resultat = [];
+		let bloc = null;
+		let sousBloc = null;
+		let zoneRevenus = false;
+		grille.forEach((brut, i) => {
+			const cellules = brut.slice(col);
+			const libelleCel = cellules[0] ?? null;
+			if (cellules.every((cel) => estVide(cel))) return;
+			const libelle = estVide(libelleCel) ? "" : String(libelleCel).trim();
+			const valeursVides = cellules.slice(1).every((cel) => estVide(cel));
+			let genre = "valeur";
+			if (libelle && valeursVides) {
+				if (estTitreBloc(libelle)) {
+					genre = "titre";
+					bloc = libelle;
+					sousBloc = null;
+					zoneRevenus = false;
+				} else {
+					genre = "sousTitre";
+					const n = normaliser(libelle);
+					if (commencePar(libelle, "Revenus et charges")) zoneRevenus = true;
+					else if (zoneRevenus && MOTS_SOUS_BLOC_NON_SENSIBLE.some((m) => n.includes(m))) zoneRevenus = false;
+					sousBloc = libelle;
+				}
+			}
+			const sensible = genre !== "titre" && (zoneRevenus || LIBELLES_REVENUS.some((l) => commencePar(libelle, l)));
+			resultat.push({
+				ligne: i + 1,
+				genre,
+				bloc,
+				sousBloc,
+				libelle,
+				b: cellules[1] ?? null,
+				c: cellules[2] ?? null,
+				d: cellules[3] ?? null,
+				cellules,
+				sensible
+			});
+		});
+		return resultat;
+	}
+	/** Les chiffres clés du bloc « TABLEAU DE BORD », repérés par leur libellé. */
+	var CHIFFRES_CLES = {
+		creditPendantRelais: (l) => commencePar(l, "Le crédit passe-t-il pendant le relais"),
+		creditApresVente: (l) => commencePar(l, "Le crédit passe-t-il après la vente"),
+		tauxEndettementRelais: (l) => commencePar(l, "Taux d’endettement pendant le relais"),
+		mensualiteRelais: (l) => commencePar(l, "Mensualité payée pendant le prêt relais"),
+		mensualiteApresVente: (l) => commencePar(l, "Nouvelle mensualité après la vente"),
+		coutRelais: (l) => memeLibelle(l, "Coût total du prêt relais"),
+		coutCredit: (l) => memeLibelle(l, "Coût total du crédit"),
+		venteVisee: (l) => commencePar(l, "Vente") && normaliser(l).includes("visée (fin du relais)"),
+		derniereEcheance: (l) => commencePar(l, "Dernière échéance du prêt classique")
+	};
+	// src/noyau/confidentialite.ts
+	/** Retire de « Synthèse » les lignes sensibles (remplacées par des lignes vides pour garder les numéros). */
+	function filtrerSynthese(grille) {
+		const sensibles = new Set(analyserSynthese(grille).filter((l) => l.sensible).map((l) => l.ligne - 1));
+		return {
+			grille: grille.map((ligne, i) => sensibles.has(i) ? ligne.map(() => null) : ligne),
+			retirees: sensibles.size
+		};
+	}
+	/**
+	* Dans « Échéancier » : vide les colonnes dont l'en-tête commence par « Solde »,
+	* et les lignes de totaux au-dessus des en-têtes (elles peuvent contenir des soldes).
+	*/
+	function filtrerEcheancier(grille) {
+		const iEnTetes = trouverLigneEnTetes(grille, SCHEMAS.echeancier);
+		if (iEnTetes < 0) return {
+			grille: [],
+			retirees: grille.length
+		};
+		const enTetes = grille[iEnTetes] ?? [];
+		const colonnesSolde = /* @__PURE__ */ new Set();
+		enTetes.forEach((cel, k) => {
+			if (commencePar(cel, "Solde")) colonnesSolde.add(k);
+		});
+		return {
+			grille: grille.map((ligne, i) => {
+				if (i < iEnTetes) return ligne.map(() => null);
+				return ligne.map((cel, k) => colonnesSolde.has(k) ? i === iEnTetes ? cel : null : cel);
+			}),
+			retirees: colonnesSolde.size
+		};
+	}
+	// src/noyau/analyse.ts
+	/** Cherche un onglet par son nom, comparé après normalisation. */
+	function trouverOnglet(onglets, nom) {
+		const cle = Object.keys(onglets).find((k) => memeLibelle(k, nom));
+		return cle === void 0 ? null : onglets[cle] ?? null;
+	}
+	/** Numéro « N° » sous forme de texte stable (12 et « 12 » donnent « 12 »). */
+	function enNumero(c) {
+		const n = enNombre(c ?? null);
+		if (n !== null && typeof c === "number") return String(n);
+		return enTexte(c ?? null) ?? "";
+	}
+	function texteStatut(c) {
+		return enTexte(c ?? null);
+	}
+	/** Lit un tableau décrit par son schéma, en consignant les problèmes. */
+	function lireTableauNomme(reponse, nom, avertissements) {
+		const schema = SCHEMAS[nom];
+		const grille = trouverOnglet(reponse[schema.classeur], schema.onglet);
+		if (!grille) {
+			avertissements.push({
+				onglet: schema.onglet,
+				message: "Onglet introuvable.",
+				gravite: "erreur"
+			});
+			return null;
+		}
+		const tableau = lireTableau(grille, schema);
+		if (!tableau) {
+			avertissements.push({
+				onglet: schema.onglet,
+				message: `Ligne d’en-têtes introuvable (première colonne « ${schema.premiere} » attendue).`,
+				gravite: "erreur"
+			});
+			return null;
+		}
+		for (const m of tableau.manquantes) avertissements.push({
+			onglet: schema.onglet,
+			message: `Colonne « ${m.libelle} » introuvable.`,
+			gravite: m.requise ? "erreur" : "info"
+		});
+		return tableau;
+	}
+	var v = (l, cle) => l.valeurs[cle] ?? null;
+	var texte = (l, cle) => enTexte(v(l, cle));
+	var nombre = (l, cle) => enNombre(v(l, cle));
+	var date = (l, cle) => enDate(v(l, cle));
+	/** Un contrôle de cohérence vide ou « OK » n'est pas un avertissement. */
+	function avertissementCoherence(c) {
+		const t = enTexte(c);
+		if (t === null || memeLibelle(t, "OK")) return null;
+		return t;
+	}
+	function lireJalons(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => ({
+			n: enNumero(v(l, "n")),
+			ligne: l.ligne,
+			date: date(l, "date"),
+			libelle: texte(l, "libelle") ?? "",
+			responsable: texte(l, "responsable"),
+			statut: enStatut(v(l, "statut")),
+			statutBrut: texteStatut(v(l, "statut")),
+			alerte: texte(l, "alerte"),
+			commentFaire: texte(l, "commentFaire"),
+			regle: texte(l, "regle"),
+			avertissement: avertissementCoherence(v(l, "controle"))
+		}));
+	}
+	function lireDemarches(aFaire, planif) {
+		if (!aFaire) return [];
+		const fiches = /* @__PURE__ */ new Map();
+		for (const l of planif?.lignes ?? []) fiches.set(enNumero(v(l, "n")), l);
+		return aFaire.lignes.map((l) => {
+			const n = enNumero(v(l, "n"));
+			const p = fiches.get(n);
+			return {
+				n,
+				ligne: l.ligne,
+				categorie: texte(l, "categorie"),
+				libelle: texte(l, "libelle") ?? "",
+				statut: enStatut(v(l, "statut")),
+				statutBrut: texteStatut(v(l, "statut")),
+				dateCible: date(l, "dateCible") ?? (p ? date(p, "dateCible") : null),
+				alerte: texte(l, "alerte"),
+				faitLe: date(l, "faitLe"),
+				notes: texte(l, "notes"),
+				responsable: p ? texte(p, "responsable") : null,
+				avecQui: p ? texte(p, "avecQui") : null,
+				commentFaire: p ? texte(p, "commentFaire") : null,
+				impact: p ? texte(p, "impact") : null,
+				repere: p ? texte(p, "repere") : null,
+				decalage: p ? nombre(p, "decalage") : null
+			};
+		});
+	}
+	function lireVigilance(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => ({
+			n: enNumero(v(l, "n")),
+			ligne: l.ligne,
+			echeance: date(l, "echeance"),
+			libelle: texte(l, "libelle") ?? "",
+			statut: enStatut(v(l, "statut")),
+			statutBrut: texteStatut(v(l, "statut")),
+			alerte: texte(l, "alerte"),
+			risque: texte(l, "risque"),
+			parade: texte(l, "parade"),
+			qui: texte(l, "qui")
+		}));
+	}
+	function lireAstuces(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => ({
+			n: enNumero(v(l, "n")),
+			ligne: l.ligne,
+			theme: texte(l, "theme"),
+			libelle: texte(l, "libelle") ?? "",
+			quand: texte(l, "quand"),
+			gain: texte(l, "gain"),
+			statut: enStatut(v(l, "statut")),
+			statutBrut: texteStatut(v(l, "statut")),
+			commentFaire: texte(l, "commentFaire"),
+			vigilance: texte(l, "vigilance")
+		}));
+	}
+	function lireIdees(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => ({
+			n: enNumero(v(l, "n")),
+			ligne: l.ligne,
+			theme: texte(l, "theme"),
+			libelle: texte(l, "libelle") ?? "",
+			priorite: texte(l, "priorite"),
+			pourquoi: texte(l, "pourquoi"),
+			comment: texte(l, "comment")
+		}));
+	}
+	function lireEcheancier(t) {
+		if (!t) return [];
+		return t.lignes.filter((l) => date(l, "date") !== null || nombre(l, "capitalRestant") !== null).map((l) => ({
+			n: enNumero(v(l, "n")),
+			date: date(l, "date"),
+			phase: texte(l, "phase"),
+			totalDecaisse: nombre(l, "totalDecaisse"),
+			capitalRestant: nombre(l, "capitalRestant"),
+			detail: l.autres
+		}));
+	}
+	function genreLot(lot) {
+		const n = normaliser(lot);
+		if (n.startsWith("total")) return "total";
+		if (n.startsWith("aléas") || n.startsWith("aleas")) return "aleas";
+		if (n.includes("option")) return "option";
+		return "lot";
+	}
+	function lireLots(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => {
+			const lot = texte(l, "lot") ?? "";
+			return {
+				ligne: l.ligne,
+				lot,
+				genre: genreLot(lot),
+				enveloppe: nombre(l, "enveloppe"),
+				chiffrage: nombre(l, "chiffrage"),
+				ecartChiffrage: nombre(l, "ecartChiffrage"),
+				devis: nombre(l, "devis"),
+				ecartDevis: nombre(l, "ecartDevis"),
+				facture: nombre(l, "facture"),
+				paye: nombre(l, "paye"),
+				postes: nombre(l, "postes"),
+				postesTermines: nombre(l, "postesTermines"),
+				avancement: nombre(l, "avancement")
+			};
+		});
+	}
+	var CHIFFRAGE_DETAIL = [
+		"fournituresHt",
+		"mainOeuvreHt",
+		"heures",
+		"tauxHoraire",
+		"puFourniture",
+		"heuresParUnite",
+		"tva"
+	];
+	function lirePostes(t) {
+		if (!t) return [];
+		return t.lignes.map((l) => {
+			const chiffrage = {};
+			for (const cle of CHIFFRAGE_DETAIL) {
+				const col = SCHEMAS.detail.colonnes.find((c) => c.cle === cle);
+				if (col && !estVide(v(l, cle))) chiffrage[col.libelle] = v(l, cle);
+			}
+			return {
+				ligne: l.ligne,
+				lot: texte(l, "lot") ?? "",
+				poste: texte(l, "poste") ?? "",
+				quantite: nombre(l, "quantite"),
+				unite: texte(l, "unite"),
+				totalTtc: nombre(l, "totalTtc"),
+				metier: texte(l, "metier"),
+				hypothese: texte(l, "hypothese"),
+				statut: enStatutTravaux(v(l, "statut")),
+				statutBrut: texteStatut(v(l, "statut")),
+				entreprise: texte(l, "entreprise"),
+				devis: nombre(l, "devis"),
+				facture: nombre(l, "facture"),
+				paye: nombre(l, "paye"),
+				datePrevue: date(l, "datePrevue"),
+				notes: texte(l, "notes"),
+				chiffrage
+			};
+		});
+	}
+	function ligneVide(ligne) {
+		return !ligne || ligne.every((c) => estVide(c));
+	}
+	/**
+	* Lit un bloc « titre puis lignes libellé / valeur » jusqu'à la première ligne vide.
+	* Le libellé est la cellule de texte la plus « littéraire » ; la valeur est la première
+	* autre cellule non vide. Aucune colonne n'est supposée.
+	*/
+	function lireBlocLibelleValeur(grille, titre) {
+		const iTitre = grille.findIndex((ligne) => ligne.some((c) => commencePar(c, titre)));
+		if (iTitre < 0) return null;
+		const reperes = [];
+		for (let i = iTitre + 1; i < grille.length; i++) {
+			const ligne = grille[i];
+			if (ligneVide(ligne)) break;
+			const cellules = (ligne ?? []).filter((c) => !estVide(c));
+			if (cellules.some((c) => memeLibelle(c, "N°"))) break;
+			const lettres = (c) => (String(c).match(/\p{L}/gu) ?? []).length;
+			const libelleCel = cellules.filter((c) => typeof c === "string" && enDate(c) === null && lettres(c) > 0).reduce((meilleur, c) => meilleur === void 0 || lettres(c) > lettres(meilleur) ? c : meilleur, void 0);
+			if (libelleCel === void 0) continue;
+			const valeur = cellules.find((c) => c !== libelleCel) ?? null;
+			reperes.push({
+				libelle: String(libelleCel).trim(),
+				valeur,
+				date: enDate(valeur)
+			});
+		}
+		return reperes;
+	}
+	/** Liste « À CHIFFRER EN PLUS » : premières cellules de texte jusqu'à une ligne vide. */
+	function lireListe(grille, titre) {
+		const iTitre = grille.findIndex((ligne) => ligne.some((c) => commencePar(c, titre)));
+		if (iTitre < 0) return [];
+		const liste = [];
+		for (let i = iTitre + 1; i < grille.length; i++) {
+			const ligne = grille[i];
+			if (ligneVide(ligne)) break;
+			const t = (ligne ?? []).map((c) => enTexte(c)).filter((c) => c !== null);
+			if (t.length) liste.push(t.join(" – "));
+		}
+		return liste;
+	}
+	function tableReference(classeur, onglet, grille) {
+		const lignes = grille.filter((l) => !ligneVide(l));
+		let largeur = 0;
+		for (const l of lignes) for (let k = l.length - 1; k >= 0; k--) if (!estVide(l[k] ?? null)) {
+			largeur = Math.max(largeur, k + 1);
+			break;
+		}
+		return {
+			classeur,
+			onglet,
+			lignes: lignes.map((l) => l.slice(0, largeur))
+		};
+	}
+	function lireChiffres(synthese) {
+		const chiffres = {};
+		const candidats = [...synthese.filter((l) => l.genre === "valeur" && memeLibelle(l.bloc, "TABLEAU DE BORD")), ...synthese.filter((l) => l.genre === "valeur")];
+		for (const [cle, test] of Object.entries(CHIFFRES_CLES)) {
+			const l = candidats.find((x) => test(x.libelle));
+			if (l) chiffres[cle] = {
+				libelle: l.libelle,
+				b: l.b,
+				c: l.c
+			};
+		}
+		return chiffres;
+	}
+	function construireModele(reponse) {
+		const avertissements = reponse.avertissements.map((message) => ({
+			onglet: "",
+			message,
+			gravite: "info"
+		}));
+		const lire = (nom) => lireTableauNomme(reponse, nom, avertissements);
+		const grilleSynthese = trouverOnglet(reponse.principal, "Synthèse");
+		if (!grilleSynthese) avertissements.push({
+			onglet: "Synthèse",
+			message: "Onglet introuvable.",
+			gravite: "erreur"
+		});
+		const synthese = grilleSynthese ? analyserSynthese(grilleSynthese).filter((l) => reponse.revenus || !l.sensible) : [];
+		const chiffres = lireChiffres(synthese);
+		if (grilleSynthese) {
+			for (const cle of Object.keys(CHIFFRES_CLES)) if (!chiffres[cle]) avertissements.push({
+				onglet: "Synthèse",
+				message: `Chiffre clé introuvable : ${cle}.`,
+				gravite: "info"
+			});
+		}
+		const grilleJalons = trouverOnglet(reponse.principal, "Jalons");
+		const hypotheses = grilleJalons ? lireBlocLibelleValeur(grilleJalons, "HYPOTHÈSES DE CALENDRIER") : null;
+		const datesCles = grilleJalons ? lireBlocLibelleValeur(grilleJalons, "DATES CLÉS CALCULÉES") : null;
+		if (grilleJalons && hypotheses === null) avertissements.push({
+			onglet: "Jalons",
+			message: "Bloc « HYPOTHÈSES DE CALENDRIER » introuvable.",
+			gravite: "info"
+		});
+		if (grilleJalons && datesCles === null) avertissements.push({
+			onglet: "Jalons",
+			message: "Bloc « DATES CLÉS CALCULÉES » introuvable.",
+			gravite: "info"
+		});
+		const grilleSuivi = trouverOnglet(reponse.travaux, "Suivi");
+		const references = ONGLETS_REFERENCE.flatMap(({ classeur, onglet }) => {
+			const g = trouverOnglet(reponse[classeur], onglet);
+			return g ? [tableReference(classeur, onglet, g)] : [];
+		});
+		const grilleCharges = reponse.revenus ? trouverOnglet(reponse.principal, ONGLET_CHARGES) : null;
+		return {
+			luLe: reponse.luLe,
+			revenus: reponse.revenus,
+			chiffres,
+			synthese,
+			hypotheses: hypotheses ?? [],
+			datesCles: (datesCles ?? []).filter((r) => r.date !== null),
+			jalons: lireJalons(lire("jalons")),
+			demarches: lireDemarches(lire("aFaire"), lire("planification")),
+			vigilance: lireVigilance(lire("vigilance")),
+			astuces: lireAstuces(lire("astuces")),
+			idees: lireIdees(lire("divers")),
+			echeancier: lireEcheancier(lire("echeancier")),
+			travaux: {
+				resume: grilleSuivi && lireBlocLibelleValeur(grilleSuivi, "EN RÉSUMÉ") || [],
+				lots: lireLots(lire("suiviLots")),
+				aChiffrer: grilleSuivi ? lireListe(grilleSuivi, "À CHIFFRER EN PLUS") : [],
+				postes: lirePostes(lire("detail"))
+			},
+			references,
+			charges: grilleCharges ? tableReference("principal", ONGLET_CHARGES, grilleCharges) : null,
+			avertissements
+		};
+	}
+	// src/noyau/dates.ts
+	var JOUR_MS = 864e5;
+	/** Nombre de jours depuis le 01/01/1970 (UTC), pour une date aaaa-mm-jj. */
+	function versJour(iso) {
+		const [a, m, j] = iso.split("-").map(Number);
+		return Math.round(Date.UTC(a ?? 1970, (m ?? 1) - 1, j ?? 1) / JOUR_MS);
+	}
+	function depuisJour(jour) {
+		const d = /* @__PURE__ */ new Date(jour * JOUR_MS);
+		return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+	}
+	function ajouterJours(iso, n) {
+		return depuisJour(versJour(iso) + n);
+	}
+	/** b − a, en jours entiers. */
+	function ecartJours(a, b) {
+		return versJour(b) - versJour(a);
+	}
+	/** 0 = dimanche … 6 = samedi. */
+	function jourSemaine(iso) {
+		return ((versJour(iso) + 4) % 7 + 7) % 7;
+	}
+	/** Dimanche de Pâques (algorithme de Meeus, calendrier grégorien). */
+	function paques(annee) {
+		const a = annee % 19;
+		const b = Math.floor(annee / 100);
+		const c = annee % 100;
+		const d = Math.floor(b / 4);
+		const e = b % 4;
+		const f = Math.floor((b + 8) / 25);
+		const g = Math.floor((b - f + 1) / 3);
+		const h = (19 * a + b - d - g + 15) % 30;
+		const i = Math.floor(c / 4);
+		const k = c % 4;
+		const l = (32 + 2 * e + 2 * i - h - k) % 7;
+		const m = Math.floor((a + 11 * h + 22 * l) / 451);
+		const mois = Math.floor((h + l - 7 * m + 114) / 31);
+		const jour = (h + l - 7 * m + 114) % 31 + 1;
+		return `${annee}-${String(mois).padStart(2, "0")}-${String(jour).padStart(2, "0")}`;
+	}
+	var cacheFeries = /* @__PURE__ */ new Map();
+	/** Jours fériés français (métropole) d'une année, avec leur nom. */
+	function joursFeries(annee) {
+		const enCache = cacheFeries.get(annee);
+		if (enCache) return enCache;
+		const p = paques(annee);
+		const f = (mmjj) => `${annee}-${mmjj}`;
+		const feries = /* @__PURE__ */ new Map([
+			[f("01-01"), "Jour de l’an"],
+			[ajouterJours(p, 1), "Lundi de Pâques"],
+			[f("05-01"), "Fête du travail"],
+			[f("05-08"), "Victoire 1945"],
+			[ajouterJours(p, 39), "Ascension"],
+			[ajouterJours(p, 50), "Lundi de Pentecôte"],
+			[f("07-14"), "Fête nationale"],
+			[f("08-15"), "Assomption"],
+			[f("11-01"), "Toussaint"],
+			[f("11-11"), "Armistice 1918"],
+			[f("12-25"), "Noël"]
+		]);
+		cacheFeries.set(annee, feries);
+		return feries;
+	}
+	function nomFerie(iso) {
+		return joursFeries(Number(iso.slice(0, 4))).get(iso) ?? null;
+	}
+	function estOuvre(iso) {
+		const js = jourSemaine(iso);
+		return js !== 0 && js !== 6 && nomFerie(iso) === null;
+	}
+	/** La date elle-même si elle est ouvrée, sinon le dernier jour ouvré qui la précède. */
+	function dernierJourOuvre(iso) {
+		let d = iso;
+		while (!estOuvre(d)) d = ajouterJours(d, -1);
+		return d;
+	}
+	/** Pourquoi une date n'est pas ouvrée : « samedi », « dimanche » ou le nom du jour férié. */
+	function raisonNonOuvre(iso) {
+		const ferie = nomFerie(iso);
+		if (ferie) return ferie;
+		const js = jourSemaine(iso);
+		if (js === 6) return "samedi";
+		if (js === 0) return "dimanche";
+		return null;
+	}
+	// src/noyau/urgences.ts
+	var ORDRE_TYPE = {
+		jalon: 0,
+		vigilance: 1,
+		demarche: 2
+	};
+	function niveauPourEcart(ecart) {
+		if (ecart < 0) return "retard";
+		if (ecart <= 7) return "critique";
+		if (ecart <= 15) return "proche";
+		if (ecart <= 30) return "avenir";
+		return "plusTard";
+	}
+	function depuisJalon(j) {
+		return {
+			type: "jalon",
+			n: j.n,
+			libelle: j.libelle,
+			date: j.date,
+			statut: j.statut,
+			qui: j.responsable,
+			commentFaire: j.commentFaire,
+			avertissement: j.avertissement
+		};
+	}
+	function depuisDemarche(d) {
+		return {
+			type: "demarche",
+			n: d.n,
+			libelle: d.libelle,
+			date: d.dateCible,
+			statut: d.statut,
+			qui: d.responsable,
+			commentFaire: d.commentFaire,
+			avertissement: null
+		};
+	}
+	function depuisVigilance(p) {
+		return {
+			type: "vigilance",
+			n: p.n,
+			libelle: p.libelle,
+			date: p.echeance,
+			statut: p.statut,
+			qui: p.qui,
+			commentFaire: p.parade,
+			avertissement: null
+		};
+	}
+	/** Tous les éléments suivis du modèle : jalons, points de vigilance, démarches. */
+	function elementsSuivis(m) {
+		return [
+			...m.jalons.map(depuisJalon),
+			...m.vigilance.map(depuisVigilance),
+			...m.demarches.map(depuisDemarche)
+		];
+	}
+	/** Calcule l'échéance d'un élément daté ; null s'il n'a pas de date. */
+	function calculerEcheance(e, aujourdhui) {
+		if (!e.date) return null;
+		const dateAction = dernierJourOuvre(e.date);
+		const ecart = ecartJours(aujourdhui, dateAction);
+		return {
+			...e,
+			date: e.date,
+			dateAction,
+			decalage: raisonNonOuvre(e.date),
+			ecart,
+			niveau: niveauPourEcart(ecart)
+		};
+	}
+	function comparerEcheances(a, b) {
+		return a.dateAction.localeCompare(b.dateAction) || ORDRE_TYPE[a.type] - ORDRE_TYPE[b.type] || a.n.localeCompare(b.n, "fr", { numeric: true });
+	}
+	/** Échéances de tous les éléments ouverts et datés, triées. */
+	function echeancesOuvertes(elements, aujourdhui) {
+		return elements.filter((e) => estOuvert(e.statut)).map((e) => calculerEcheance(e, aujourdhui)).filter((e) => e !== null).sort(comparerEcheances);
+	}
+	/**
+	* Échéances critiques : éléments ouverts en retard ou à `horizon` jours au plus,
+	* plus les jalons ouverts qui portent un avertissement de cohérence, quel que soit leur écart.
+	* Tri : par date d'action croissante (les retards viennent donc d'abord, du plus ancien),
+	* puis jalons, points de vigilance, démarches.
+	*/
+	function echeancesCritiques(elements, aujourdhui, horizon = 30) {
+		return echeancesOuvertes(elements, aujourdhui).filter((e) => e.ecart <= horizon || e.avertissement !== null);
+	}
+	/** Éléments ouverts sans date : listés à part. */
+	function elementsSansDate(elements) {
+		return elements.filter((e) => estOuvert(e.statut) && !e.date);
+	}
+	/**
+	* Prochaine étape : le plus ancien jalon ouvert en retard s'il y en a,
+	* sinon le jalon ouvert à venir le plus proche.
+	*/
+	function prochaineEtape(jalons, aujourdhui) {
+		return echeancesOuvertes(jalons.map(depuisJalon), aujourdhui)[0] ?? null;
+	}
+	/** Part des éléments « Fait », « Sans objet » exclu du dénominateur. */
+	function avancement(statuts) {
+		const comptes = statuts.filter((s) => s !== "Sans objet");
+		const fermes = comptes.filter((s) => s === "Fait").length;
+		return {
+			fermes,
+			total: comptes.length,
+			part: comptes.length ? fermes / comptes.length : null
+		};
+	}
+	var REGLES_RAPPEL_DEFAUT = {
+		seuils: [
+			14,
+			7,
+			3,
+			1,
+			0
+		],
+		seuilAvertissement: 21
+	};
+	function groupeRappel(ecart) {
+		if (ecart < 0) return "retard";
+		if (ecart <= 1) return "imminent";
+		if (ecart <= 7) return "semaine";
+		if (ecart <= 14) return "quinzaine";
+		return "anticipation";
+	}
+	/** Éléments à rappeler aujourd'hui : écart égal à un seuil, ou retard (chaque jour). */
+	function rappelsDuJour(elements, aujourdhui, regles = REGLES_RAPPEL_DEFAUT) {
+		return echeancesOuvertes(elements, aujourdhui).filter((e) => e.ecart < 0 || regles.seuils.includes(e.ecart) || e.avertissement !== null && e.ecart === regles.seuilAvertissement);
+	}
+	exports.CHIFFRES_CLES = CHIFFRES_CLES;
+	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
+	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
+	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
+	exports.ONGLET_CHARGES = ONGLET_CHARGES;
+	exports.REGLES_RAPPEL_DEFAUT = REGLES_RAPPEL_DEFAUT;
+	exports.SCHEMAS = SCHEMAS;
+	exports.SOUS_BLOC_REVENUS = SOUS_BLOC_REVENUS;
+	exports.STATUTS = STATUTS;
+	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
+	exports.ajouterJours = ajouterJours;
+	exports.analyserSynthese = analyserSynthese;
+	exports.avancement = avancement;
+	exports.avertissementCoherence = avertissementCoherence;
+	exports.calculerEcheance = calculerEcheance;
+	exports.colonneLibelles = colonneLibelles;
+	exports.commencePar = commencePar;
+	exports.comparerEcheances = comparerEcheances;
+	exports.construireModele = construireModele;
+	exports.depuisDemarche = depuisDemarche;
+	exports.depuisJalon = depuisJalon;
+	exports.depuisJour = depuisJour;
+	exports.depuisVigilance = depuisVigilance;
+	exports.dernierJourOuvre = dernierJourOuvre;
+	exports.ecartJours = ecartJours;
+	exports.echeancesCritiques = echeancesCritiques;
+	exports.echeancesOuvertes = echeancesOuvertes;
+	exports.elementsSansDate = elementsSansDate;
+	exports.elementsSuivis = elementsSuivis;
+	exports.enDate = enDate;
+	exports.enNombre = enNombre;
+	exports.enNumero = enNumero;
+	exports.enStatut = enStatut;
+	exports.enStatutTravaux = enStatutTravaux;
+	exports.enTexte = enTexte;
+	exports.estOuvert = estOuvert;
+	exports.estOuvre = estOuvre;
+	exports.estVide = estVide;
+	exports.filtrerEcheancier = filtrerEcheancier;
+	exports.filtrerSynthese = filtrerSynthese;
+	exports.groupeRappel = groupeRappel;
+	exports.jourSemaine = jourSemaine;
+	exports.joursFeries = joursFeries;
+	exports.lireBlocLibelleValeur = lireBlocLibelleValeur;
+	exports.lireTableau = lireTableau;
+	exports.lireTableauNomme = lireTableauNomme;
+	exports.memeLibelle = memeLibelle;
+	exports.niveauPourEcart = niveauPourEcart;
+	exports.nomFerie = nomFerie;
+	exports.normaliser = normaliser;
+	exports.paques = paques;
+	exports.prochaineEtape = prochaineEtape;
+	exports.raisonNonOuvre = raisonNonOuvre;
+	exports.rappelsDuJour = rappelsDuJour;
+	exports.tableReference = tableReference;
+	exports.trouverLigne = trouverLigne;
+	exports.trouverLigneEnTetes = trouverLigneEnTetes;
+	exports.trouverOnglet = trouverOnglet;
+	exports.versJour = versJour;
+	return exports;
+})({});

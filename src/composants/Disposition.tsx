@@ -1,13 +1,28 @@
 // Disposition générale : barre d'onglets en bas sur téléphone, menu latéral sur PC.
 import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { useModeDemo } from '../data/donnees.ts';
+import { useModele, useModeDemo } from '../data/donnees.ts';
+import { date } from './format.ts';
 import { NAV_PRINCIPALE, NAV_SECONDAIRE } from './navigation.ts';
 
 function BandeauDemo() {
   return (
     <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-medium text-amber-950 dark:bg-amber-900 dark:text-amber-50">
       Mode démonstration : données fictives
+    </div>
+  );
+}
+
+/** Bandeau d'état : actualisation impossible, données gardées affichées avec leur date. */
+function BandeauEtat() {
+  const { data, error, isFetching } = useModele();
+  if (!error || !data) return null;
+  const hors = typeof navigator !== 'undefined' && !navigator.onLine;
+  return (
+    <div role="status" className="bg-slate-800 px-4 py-1.5 text-center text-xs font-medium text-white">
+      {hors ? 'Hors connexion' : 'Actualisation impossible'} : données du {date(data.luLe.slice(0, 10))} à{' '}
+      {data.luLe.slice(11, 16)}
+      {isFetching ? ' (nouvel essai…)' : ''}
     </div>
   );
 }
@@ -50,7 +65,10 @@ export function Disposition({ children }: { children: ReactNode }) {
       </nav>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-20 pt-[env(safe-area-inset-top)]">{demo && <BandeauDemo />}</div>
+        <div className="sticky top-0 z-20 pt-[env(safe-area-inset-top)]">
+          {demo && <BandeauDemo />}
+          <BandeauEtat />
+        </div>
         <main id="contenu" className="mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-28 md:pb-10">
           {children}
         </main>

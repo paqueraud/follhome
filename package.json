@@ -15,7 +15,9 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc -b --noEmit",
     "verifier": "node scripts/verifier-confidentialite.mjs",
-    "prepare": "node scripts/installer-hook.mjs"
+    "prepare": "node scripts/installer-hook.mjs",
+    "script:noyau": "vite build --config vite.noyau.config.ts --logLevel warn",
+    "script:verifier-noyau": "npm run script:noyau && git diff --exit-code -- apps-script/Noyau.gs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",
