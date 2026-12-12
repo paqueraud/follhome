@@ -5,7 +5,7 @@
  * accès « Tout le monde ») :
  *   GET  ?action=lire&jeton=…[&revenus=1]   → grilles des onglets utiles, filtrées
  *   GET  ?action=diagnostic&jeton=…          → onglets trouvés, en-têtes repérés, colonnes manquantes
- *   POST {action:"ecrire", jeton, …}         → étape suivante
+ *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur} → écrit un champ autorisé
  *
  * Tout ce qui est privé est dans les propriétés du script (Paramètres du projet →
  * Propriétés du script), jamais dans ce fichier : JETON, ID_PRINCIPAL, ID_TRAVAUX,
@@ -15,7 +15,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.0.0';
+var VERSION_SCRIPT = '1.1.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -42,7 +42,7 @@ function doPost(e) {
       throw erreur_('corps_invalide');
     }
     verifierJeton_(corps.jeton);
-    if (corps.action === 'ecrire') throw erreur_('ecriture_pas_encore_disponible');
+    if (corps.action === 'ecrire') return ecrire_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -271,6 +271,101 @@ function lire_(revenusDemandes) {
   };
   ecrireCache_(cle, reponse);
   return reponse;
+}
+
+// ---------------------------------------------------------------------------
+// Écriture (liste fermée de colonnes, jamais dans une formule)
+// ---------------------------------------------------------------------------
+
+function trouverFeuille_(classeur, nom) {
+  return (
+    classeur.getSheets().filter(function (f) {
+      return Noyau.memeLibelle(f.getName(), nom);
+    })[0] || null
+  );
+}
+
+/** Valeur à écrire dans la cellule : date ISO → objet Date (minuit), null → vide. */
+function valeurPourCellule_(colonne, valeur) {
+  if (valeur === null) return '';
+  if ((colonne === 'faitLe' || colonne === 'datePrevue') && typeof valeur === 'string') {
+    var p = valeur.split('-');
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+  return valeur;
+}
+
+function ecrire_(corps) {
+  var demande = {
+    tableau: corps.tableau,
+    cle: corps.cle,
+    libelle: corps.libelle,
+    colonne: corps.colonne,
+    valeur: corps.valeur === undefined ? null : corps.valeur,
+  };
+  var validation = Noyau.validerEcriture(demande);
+  if (!validation.ok) throw erreur_(validation.erreur);
+  demande.valeur = validation.valeur;
+
+  var schema = Noyau.SCHEMAS[demande.tableau];
+  var classeur = schema.classeur === 'travaux' ? classeurTravaux_() : classeurPrincipal_();
+  if (!classeur) throw erreur_('classeur_non_configure');
+
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var feuille = trouverFeuille_(classeur, schema.onglet);
+    if (!feuille) throw erreur_('onglet_introuvable');
+    var fuseau = classeur.getSpreadsheetTimeZone();
+    var grille = feuille
+      .getDataRange()
+      .getValues()
+      .map(function (ligne) {
+        return ligne.map(function (v) {
+          return convertirValeur_(v, fuseau);
+        });
+      });
+    var tableau = Noyau.lireTableau(grille, schema);
+    if (!tableau) throw erreur_('entetes_introuvables');
+    var ligne = Noyau.trouverLigne(tableau, demande.cle);
+    // La ligne a pu être déplacée, supprimée ou renommée depuis la dernière lecture.
+    if (
+      !ligne ||
+      Noyau.normaliser(ligne.valeurs[schema.colonneLibelle]) !== Noyau.normaliser(demande.libelle)
+    ) {
+      throw erreur_('ligne_modifiee');
+    }
+
+    var ecritures = Noyau.ecrituresDerivees(demande, aujourdhuiParis_());
+    // Toutes les cellules sont contrôlées avant la moindre écriture.
+    var cellules = [];
+    ecritures.forEach(function (e, i) {
+      var k = tableau.colonnes[e.colonne];
+      if (k === undefined) {
+        if (i === 0) throw erreur_('colonne_introuvable');
+        return; // colonne dérivée absente (« Fait le ») : on l'ignore
+      }
+      var cellule = feuille.getRange(ligne.ligne, k + 1);
+      if (cellule.getFormula()) {
+        if (i === 0) throw erreur_('cellule_formule');
+        return; // ne jamais écraser une formule, même pour une écriture dérivée
+      }
+      cellules.push({ cellule: cellule, colonne: e.colonne, valeur: e.valeur });
+    });
+    cellules.forEach(function (c) {
+      c.cellule.setValue(valeurPourCellule_(c.colonne, c.valeur));
+    });
+    SpreadsheetApp.flush();
+    viderCache_();
+
+    var relue = {};
+    cellules.forEach(function (c) {
+      relue[c.colonne] = convertirValeur_(c.cellule.getValue(), fuseau);
+    });
+    return { ok: true, ligne: ligne.ligne, valeurs: relue };
+  } finally {
+    verrou.releaseLock();
+  }
 }
 
 // ---------------------------------------------------------------------------

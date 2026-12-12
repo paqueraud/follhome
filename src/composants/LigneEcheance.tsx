@@ -1,4 +1,5 @@
 // Une échéance dans une liste : barre de couleur, icône, libellé, date et écart en clair.
+import { Link } from 'react-router-dom';
 import type { Echeance } from '../noyau/urgences.ts';
 import { IconeAlerte, IconeCalendrier, IconeHorloge, IconePoint } from './Icones.tsx';
 import { date, dateCourte, ecartEnClair } from './format.ts';
@@ -11,6 +12,12 @@ function IconeNiveau({ niveau }: { niveau: Niveau }) {
   if (niveau === 'critique' || niveau === 'proche') return <IconeHorloge />;
   if (niveau === 'avenir') return <IconeCalendrier />;
   return <IconePoint />;
+}
+
+function lienEcheance(e: Echeance): string {
+  if (e.type === 'jalon') return `/jalons/${encodeURIComponent(e.n)}`;
+  if (e.type === 'demarche') return `/a-faire/${encodeURIComponent(e.n)}`;
+  return '/vigilance';
 }
 
 export function LigneEcheance({ e, detail = false }: { e: Echeance; detail?: boolean }) {
@@ -28,7 +35,12 @@ export function LigneEcheance({ e, detail = false }: { e: Echeance; detail?: boo
             {LIBELLE_TYPE[e.type]} · {e.qui ?? 'non attribué'}
           </span>
         </div>
-        <p className="mt-1 font-medium leading-snug">{e.libelle}</p>
+        <Link
+          to={lienEcheance(e)}
+          className="mt-1 block leading-snug font-medium underline-offset-2 hover:underline"
+        >
+          {e.libelle}
+        </Link>
         <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
           {date(e.date)}
           {e.statut === 'En cours' && ' · en cours'}

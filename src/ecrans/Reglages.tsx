@@ -26,6 +26,13 @@ function lienClasseurValide(u: string): boolean {
   return u === '' || u.startsWith('https://docs.google.com/spreadsheets/');
 }
 
+/** Propriétés facultatives : [texte si renseignée, texte sinon]. */
+const PROPRIETES_FACULTATIVES: Record<string, [string, string]> = {
+  DESTINATAIRES: ['renseignée', 'pas encore (étape des rappels)'],
+  AGENDA_ID: ['renseignée', 'pas encore (option agenda)'],
+  BLOQUER_REVENUS: ['revenus bloqués', 'revenus disponibles sur demande'],
+};
+
 function Diagnostic({ d }: { d: ReponseDiagnostic }) {
   const ok = (v: boolean) =>
     v ? (
@@ -40,12 +47,30 @@ function Diagnostic({ d }: { d: ReponseDiagnostic }) {
       </p>
       <div>
         <h3 className="font-semibold">Propriétés du script</h3>
-        <ul className="mt-1 grid grid-cols-2 gap-1">
-          {Object.entries(d.proprietes).map(([k, v]) => (
-            <li key={k} className="flex items-center gap-1.5">
-              {ok(v)} {k}
-            </li>
-          ))}
+        <ul className="mt-1 space-y-1">
+          {Object.entries(d.proprietes).map(([k, v]) => {
+            const facultative = PROPRIETES_FACULTATIVES[k];
+            return (
+              <li key={k} className="flex items-start gap-1.5">
+                {facultative ? (
+                  <span aria-hidden className="w-5 text-center">
+                    ·
+                  </span>
+                ) : (
+                  ok(v)
+                )}
+                <span>
+                  {k}
+                  {facultative && (
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {' '}
+                      : {v ? facultative[0] : facultative[1]}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </div>
       <div>

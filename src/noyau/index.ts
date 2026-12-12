@@ -9,3 +9,4 @@ export * from './confidentialite.ts';
 export * from './analyse.ts';
 export * from './dates.ts';
 export * from './urgences.ts';
+export * from './ecriture.ts';

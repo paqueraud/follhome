@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useModele, useModeDemo } from '../data/donnees.ts';
 import { date } from './format.ts';
+import { effacerMessage, useEcrire, useEtatEcritures } from '../data/ecritures.ts';
 import { NAV_PRINCIPALE, NAV_SECONDAIRE } from './navigation.ts';
 
 function BandeauDemo() {
@@ -24,6 +25,34 @@ function BandeauEtat() {
       {data.luLe.slice(11, 16)}
       {isFetching ? ' (nouvel essai…)' : ''}
     </div>
+  );
+}
+
+/** Modifications en attente d'envoi, et refus du script. */
+function BandeauEcritures() {
+  useEcrire(); // relance l'envoi au démarrage et au retour du réseau
+  const { file, messages, envoiEnCours } = useEtatEcritures();
+  return (
+    <>
+      {file.length > 0 && (
+        <div role="status" className="bg-sky-800 px-4 py-1.5 text-center text-xs font-medium text-white">
+          {file.length === 1 ? '1 modification' : `${file.length} modifications`}{' '}
+          {envoiEnCours ? 'en cours d’envoi…' : 'en attente du réseau'}
+        </div>
+      )}
+      {messages.map((m, i) => (
+        <div
+          key={`${i}-${m}`}
+          role="alert"
+          className="flex items-center gap-2 bg-red-700 px-4 py-1 text-xs font-medium text-white"
+        >
+          <span className="flex-1">{m}</span>
+          <button type="button" onClick={() => effacerMessage(i)} className="min-h-11 px-2 underline">
+            OK
+          </button>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -68,6 +97,7 @@ export function Disposition({ children }: { children: ReactNode }) {
         <div className="sticky top-0 z-20 pt-[env(safe-area-inset-top)]">
           {demo && <BandeauDemo />}
           <BandeauEtat />
+          <BandeauEcritures />
         </div>
         <main id="contenu" className="mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-28 md:pb-10">
           {children}

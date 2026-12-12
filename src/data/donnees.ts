@@ -2,6 +2,8 @@
 // Les dernières données lues sont gardées dans le navigateur et affichées tout de suite,
 // puis actualisées ; hors connexion, elles restent affichées avec leur date de lecture.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
+import { superposer, useEtatEcritures } from './ecritures.ts';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { construireModele } from '../noyau/analyse.ts';
 import type { Modele, ReponseLire } from '../noyau/modele.ts';
@@ -32,7 +34,7 @@ function lireGardees(source: string): ReponseLire | undefined {
   }
 }
 
-function garder(source: string, reponse: ReponseLire): void {
+export function garderDonnees(source: string, reponse: ReponseLire): void {
   try {
     localStorage.setItem(CLE_DONNEES, JSON.stringify({ source, reponse } satisfies DonneesGardees));
   } catch {
@@ -47,7 +49,7 @@ export function oublierDonnees(): void {
 export async function lireDonnees(r: Reglages): Promise<ReponseLire> {
   if (estModeDemo(r)) return creerReponseDemo(aujourdhuiParis(), { revenus: r.revenus });
   const reponse = await lireScript(r.urlScript, r.jeton, r.revenus);
-  garder(cleSource(r), reponse);
+  garderDonnees(cleSource(r), reponse);
   return reponse;
 }
 
@@ -55,10 +57,17 @@ export function useModele() {
   const r = useReglages();
   const source = cleSource(r);
   const gardees = estModeDemo(r) ? undefined : lireGardees(source);
+  // Les modifications en attente (ou de démonstration) sont superposées aux données lues.
+  const { file, demo } = useEtatEcritures();
+  const select = useCallback(
+    (d: ReponseLire) => construireModele(superposer(d, source)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, file, demo],
+  );
   return useQuery<ReponseLire, Error, Modele>({
     queryKey: ['lire', source],
     queryFn: () => lireDonnees(r),
-    select: construireModele,
+    select,
     staleTime: 5 * 60_000,
     retry: 1,
     ...(gardees ? { initialData: gardees, initialDataUpdatedAt: Date.parse(gardees.luLe) || 0 } : {}),

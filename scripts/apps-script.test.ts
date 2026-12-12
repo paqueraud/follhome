@@ -25,24 +25,44 @@ function versValeursSheets(g: Grille): unknown[][] {
   );
 }
 
-function fauxClasseur(onglets: Record<string, Grille>) {
-  return {
-    getSpreadsheetTimeZone: () => 'Europe/Paris',
-    getSheets: () =>
-      Object.entries(onglets).map(([nom, g]) => ({
-        getName: () => nom,
-        getDataRange: () => ({ getValues: () => versValeursSheets(g) }),
-      })),
-  };
+/** Cellules contenant une formule, par onglet : « ligne:colonne » (base 1). */
+type Formules = Record<string, Set<string>>;
+
+function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) {
+  const valeurs = Object.fromEntries(Object.entries(onglets).map(([nom, g]) => [nom, versValeursSheets(g)]));
+  const feuilles = Object.keys(valeurs).map((nom) => ({
+    getName: () => nom,
+    getDataRange: () => ({ getValues: () => valeurs[nom]!.map((l) => [...l]) }),
+    getRange: (r: number, c: number) => ({
+      getFormula: () => (formules[nom]?.has(`${r}:${c}`) ? '=FORMULE()' : ''),
+      getValue: () => valeurs[nom]![r - 1]?.[c - 1] ?? '',
+      setValue: (v: unknown) => {
+        const ligne = valeurs[nom]![r - 1]!;
+        while (ligne.length < c) ligne.push('');
+        ligne[c - 1] = v;
+      },
+    }),
+  }));
+  return { getSpreadsheetTimeZone: () => 'Europe/Paris', getSheets: () => feuilles, valeurs };
 }
 
-function charger(proprietes: Record<string, string>) {
+function charger(proprietes: Record<string, string>, formulesEnPlus: Record<string, string[]> = {}) {
   // Le jeu brut contient « Charges » et les revenus : c'est au script de les filtrer.
   const demo = creerReponseDemo('2027-01-13', { revenus: true });
+  // Formules réalistes : dates des jalons, « Date cible » de « À faire », statut de « Planification ».
+  const formules: Formules = {
+    Jalons: new Set(Array.from({ length: 17 }, (_, i) => `${17 + i}:2`)),
+    'À faire': new Set(Array.from({ length: 18 }, (_, i) => `${4 + i}:5`)),
+    Planification: new Set(Array.from({ length: 18 }, (_, i) => `${3 + i}:5`)),
+  };
+  for (const [onglet, cellules] of Object.entries(formulesEnPlus)) {
+    formules[onglet] = new Set([...(formules[onglet] ?? []), ...cellules]);
+  }
   const classeurs: Record<string, ReturnType<typeof fauxClasseur>> = {
-    'id-principal': fauxClasseur({ ...demo.principal, Frise: [['ignorée']] }),
+    'id-principal': fauxClasseur({ ...demo.principal, Frise: [['ignorée']] }, formules),
     'id-travaux': fauxClasseur(demo.travaux),
   };
+  let verrouille = false;
   const props = { ...proprietes };
   const cache = new Map<string, string>();
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -63,6 +83,13 @@ function charger(proprietes: Record<string, string>) {
         return c;
       },
       getActiveSpreadsheet: () => null,
+      flush: () => {},
+    },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => !verrouille,
+        releaseLock: () => {},
+      }),
     },
     CacheService: {
       getScriptCache: () => ({
@@ -97,6 +124,10 @@ function charger(proprietes: Record<string, string>) {
     post: (corps: unknown) => appeler('doPost', { postData: { contents: JSON.stringify(corps) } }),
     props,
     cache,
+    classeurs,
+    verrouiller: () => {
+      verrouille = true;
+    },
   };
 }
 
@@ -127,9 +158,8 @@ describe('script Apps Script', () => {
     it('une action inconnue', () => {
       expect(s.get({ action: 'supprimer', jeton: JETON }).erreur).toBe('action_inconnue');
     });
-    it('un POST sans jeton ou mal formé', () => {
+    it('un POST sans jeton', () => {
       expect(s.post({ action: 'ecrire' }).erreur).toBe('jeton_invalide');
-      expect(s.post({ action: 'ecrire', jeton: JETON }).erreur).toBe('ecriture_pas_encore_disponible');
     });
   });
 
@@ -215,6 +245,105 @@ describe('script Apps Script', () => {
       const texte = JSON.stringify(d);
       expect(texte).not.toContain('Envoyer le dossier');
       expect(texte).not.toContain(JETON);
+    });
+  });
+  describe('écriture', () => {
+    const jalon = { tableau: 'jalons', cle: { n: '3' }, libelle: 'Signature de la promesse de vente' };
+    const ecrire = (corps: Record<string, unknown>) => s.post({ action: 'ecrire', jeton: JETON, ...corps });
+    const valeurJalons = (ligne: number, col: number) =>
+      s.classeurs['id-principal']!.valeurs.Jalons![ligne - 1]![col - 1];
+
+    it('change le statut d’un jalon et vide le cache', () => {
+      s.get({ action: 'lire', jeton: JETON });
+      const r = ecrire({ ...jalon, colonne: 'statut', valeur: 'fait' });
+      expect(r).toMatchObject({ ok: true, ligne: 19, valeurs: { statut: 'Fait' } });
+      expect(valeurJalons(19, 5)).toBe('Fait');
+      expect(s.props.GENERATION_CACHE).toBe('1');
+      const relu = s.get({ action: 'lire', jeton: JETON });
+      expect(JSON.stringify(relu.principal.Jalons[18])).toContain('"Fait"');
+    });
+
+    it('passe une démarche à « Fait » avec la date du jour, puis vide « Fait le » au retour', () => {
+      const d = {
+        tableau: 'aFaire',
+        cle: { n: 3 },
+        libelle: 'Faire réaliser les diagnostics',
+        colonne: 'statut',
+      };
+      const r = ecrire({ ...d, valeur: 'Fait' });
+      expect(r.ok).toBe(true);
+      expect(r.valeurs.faitLe).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(ecrire({ ...d, valeur: 'En cours' }).valeurs).toEqual({ statut: 'En cours', faitLe: null });
+    });
+
+    it('écrit des notes et un montant de travaux', () => {
+      expect(
+        ecrire({
+          tableau: 'aFaire',
+          cle: { n: '2' },
+          libelle: 'Ranger et désencombrer pour les photos',
+          colonne: 'notes',
+          valeur: 'Garage fait',
+        }).ok,
+      ).toBe(true);
+      const t = {
+        tableau: 'detail',
+        cle: { lot: '04 Plomberie', poste: 'Plomberie – poste 1' },
+        libelle: 'Plomberie – poste 1',
+      };
+      expect(ecrire({ ...t, colonne: 'devis', valeur: '1 234,5' }).valeurs).toEqual({ devis: 1234.5 });
+      expect(ecrire({ ...t, colonne: 'datePrevue', valeur: '2027-04-02' }).valeurs).toEqual({
+        datePrevue: '2027-04-02',
+      });
+    });
+
+    it.each([
+      [{ colonne: 'date', valeur: '2027-01-01' }, 'colonne_interdite'],
+      [{ colonne: 'libelle', valeur: 'Piratage' }, 'colonne_interdite'],
+      [{ colonne: 'statut', valeur: 'Terminé' }, 'statut_invalide'],
+      [{ tableau: 'planification', colonne: 'statut', valeur: 'Fait' }, 'colonne_interdite'],
+      [{ tableau: 'Charges', colonne: 'statut', valeur: 'Fait' }, 'tableau_interdit'],
+      [{ tableau: 'echeancier', colonne: 'capitalRestant', valeur: 0 }, 'colonne_interdite'],
+    ])('refuse %o', (modif, erreur) => {
+      expect(ecrire({ ...jalon, ...modif }).erreur).toBe(erreur);
+    });
+
+    it('refuse une ligne dont le libellé a changé, ou disparue', () => {
+      expect(ecrire({ ...jalon, libelle: 'Autre libellé', colonne: 'statut', valeur: 'Fait' }).erreur).toBe(
+        'ligne_modifiee',
+      );
+      expect(ecrire({ ...jalon, cle: { n: '999' }, colonne: 'statut', valeur: 'Fait' }).erreur).toBe(
+        'ligne_modifiee',
+      );
+      expect(valeurJalons(19, 5)).toBe('À faire');
+    });
+
+    it('refuse une cellule qui contient une formule', () => {
+      const f = charger(PROPS, { Jalons: ['19:5'] });
+      const r = f.post({ action: 'ecrire', jeton: JETON, ...jalon, colonne: 'statut', valeur: 'Fait' });
+      expect(r.erreur).toBe('cellule_formule');
+      expect(f.classeurs['id-principal']!.valeurs.Jalons![18]![4]).toBe('À faire');
+    });
+
+    it('n’écrase pas une formule dans « Fait le » lors d’un passage à « Fait »', () => {
+      // Démarche n° 2 : ligne 5 de « À faire », colonne 7 (« Fait le »).
+      const f = charger(PROPS, { 'À faire': ['5:7'] });
+      const r = f.post({
+        action: 'ecrire',
+        jeton: JETON,
+        tableau: 'aFaire',
+        cle: { n: '2' },
+        libelle: 'Ranger et désencombrer pour les photos',
+        colonne: 'statut',
+        valeur: 'Fait',
+      });
+      expect(r).toMatchObject({ ok: true, valeurs: { statut: 'Fait' } });
+      expect(r.valeurs.faitLe).toBeUndefined();
+    });
+
+    it('refuse d’écrire quand le verrou est pris', () => {
+      s.verrouiller();
+      expect(ecrire({ ...jalon, colonne: 'statut', valeur: 'Fait' }).erreur).toBe('occupe');
     });
   });
 });

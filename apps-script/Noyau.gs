@@ -1089,6 +1089,123 @@ var Noyau = (function(exports) {
 	function rappelsDuJour(elements, aujourdhui, regles = REGLES_RAPPEL_DEFAUT) {
 		return echeancesOuvertes(elements, aujourdhui).filter((e) => e.ecart < 0 || regles.seuils.includes(e.ecart) || e.avertissement !== null && e.ecart === regles.seuilAvertissement);
 	}
+	// src/noyau/ecriture.ts
+	var LONGUEUR_TEXTE_MAX = 2e3;
+	var COLONNES_DATE = /* @__PURE__ */ new Set(["faitLe", "datePrevue"]);
+	var COLONNES_MONTANT = /* @__PURE__ */ new Set([
+		"devis",
+		"facture",
+		"paye"
+	]);
+	function estTableauConnu(t) {
+		return typeof t === "string" && Object.prototype.hasOwnProperty.call(SCHEMAS, t);
+	}
+	/** Vérifie qu'une écriture est autorisée et normalise sa valeur. */
+	function validerEcriture(d) {
+		if (!estTableauConnu(d.tableau)) return {
+			ok: false,
+			erreur: "tableau_interdit"
+		};
+		const schema = SCHEMAS[d.tableau];
+		if (typeof d.colonne !== "string" || !schema.modifiables.includes(d.colonne)) return {
+			ok: false,
+			erreur: "colonne_interdite"
+		};
+		if (!d.cle || typeof d.cle !== "object" || schema.cles.some((k) => estVide(d.cle?.[k] ?? null))) return {
+			ok: false,
+			erreur: "cle_manquante"
+		};
+		if (typeof d.libelle !== "string") return {
+			ok: false,
+			erreur: "libelle_manquant"
+		};
+		const v = d.valeur ?? null;
+		if (d.colonne === "statut") {
+			const s = d.tableau === "detail" ? enStatutTravaux(v) : enStatut(v);
+			return s ? {
+				ok: true,
+				valeur: s
+			} : {
+				ok: false,
+				erreur: "statut_invalide"
+			};
+		}
+		if (estVide(v)) return {
+			ok: true,
+			valeur: null
+		};
+		if (COLONNES_DATE.has(d.colonne)) {
+			const date = enDate(v);
+			return date ? {
+				ok: true,
+				valeur: date
+			} : {
+				ok: false,
+				erreur: "date_invalide"
+			};
+		}
+		if (COLONNES_MONTANT.has(d.colonne)) {
+			const n = enNombre(v);
+			return n !== null && n >= 0 && n < 1e9 ? {
+				ok: true,
+				valeur: Math.round(n * 100) / 100
+			} : {
+				ok: false,
+				erreur: "montant_invalide"
+			};
+		}
+		return {
+			ok: true,
+			valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX)
+		};
+	}
+	/**
+	* Écritures à faire réellement pour une demande, règles métier comprises :
+	* passer une démarche à « Fait » renseigne « Fait le » avec la date du jour,
+	* la repasser à un autre statut vide « Fait le ».
+	*/
+	function ecrituresDerivees(d, aujourdhui) {
+		const liste = [d];
+		if (d.tableau === "aFaire" && d.colonne === "statut") liste.push({
+			...d,
+			colonne: "faitLe",
+			valeur: d.valeur === "Fait" ? aujourdhui : null
+		});
+		return liste;
+	}
+	function copierGrille(g) {
+		return g.map((l) => [...l]);
+	}
+	/**
+	* Applique des écritures à une réponse « lire », sans la modifier.
+	* Renvoie null si la ligne est introuvable ou si son libellé a changé.
+	*/
+	function appliquerEcritures(reponse, ecritures) {
+		const suivante = {
+			...reponse,
+			principal: { ...reponse.principal },
+			travaux: { ...reponse.travaux }
+		};
+		for (const e of ecritures) {
+			const schema = SCHEMAS[e.tableau];
+			const onglets = suivante[schema.classeur];
+			const nomOnglet = Object.keys(onglets).find((k) => normaliser(k) === normaliser(schema.onglet));
+			if (nomOnglet === void 0) return null;
+			const grille = copierGrille(onglets[nomOnglet] ?? []);
+			const tableau = lireTableau(grille, schema);
+			if (!tableau) return null;
+			const ligne = trouverLigne(tableau, e.cle);
+			if (!ligne || normaliser(ligne.valeurs[schema.colonneLibelle]) !== normaliser(e.libelle)) return null;
+			const k = tableau.colonnes[e.colonne];
+			if (k === void 0) continue;
+			const rangee = grille[ligne.ligne - 1] ?? [];
+			while (rangee.length <= k) rangee.push(null);
+			rangee[k] = e.valeur;
+			grille[ligne.ligne - 1] = rangee;
+			onglets[nomOnglet] = grille;
+		}
+		return suivante;
+	}
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
@@ -1101,6 +1218,7 @@ var Noyau = (function(exports) {
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
 	exports.ajouterJours = ajouterJours;
 	exports.analyserSynthese = analyserSynthese;
+	exports.appliquerEcritures = appliquerEcritures;
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
@@ -1116,6 +1234,7 @@ var Noyau = (function(exports) {
 	exports.ecartJours = ecartJours;
 	exports.echeancesCritiques = echeancesCritiques;
 	exports.echeancesOuvertes = echeancesOuvertes;
+	exports.ecrituresDerivees = ecrituresDerivees;
 	exports.elementsSansDate = elementsSansDate;
 	exports.elementsSuivis = elementsSuivis;
 	exports.enDate = enDate;
@@ -1126,6 +1245,7 @@ var Noyau = (function(exports) {
 	exports.enTexte = enTexte;
 	exports.estOuvert = estOuvert;
 	exports.estOuvre = estOuvre;
+	exports.estTableauConnu = estTableauConnu;
 	exports.estVide = estVide;
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
@@ -1147,6 +1267,7 @@ var Noyau = (function(exports) {
 	exports.trouverLigne = trouverLigne;
 	exports.trouverLigneEnTetes = trouverLigneEnTetes;
 	exports.trouverOnglet = trouverOnglet;
+	exports.validerEcriture = validerEcriture;
 	exports.versJour = versJour;
 	return exports;
 })({});
