@@ -205,7 +205,7 @@ const estLanceDirectement =
 
 if (estLanceDirectement) {
   const racine = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
-  if (!/Maison_Ayala\/application$/i.test(racine.replace(/\\/g, '/')) && !process.env.CI) {
+  if (!/\/application$/i.test(racine.replace(/\\/g, '/')) && !process.env.CI) {
     console.error(`Garde-fou : le dépôt courant (${racine}) n'est pas application/. Arrêt.`);
     process.exit(2);
   }
