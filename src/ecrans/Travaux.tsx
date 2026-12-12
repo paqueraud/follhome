@@ -1,10 +1,11 @@
 // Travaux : budget global, suivi par lot (repliable) et fiche d'un poste avec la saisie
 // des colonnes modifiables de l'onglet « Détail ».
+import { valeurSelonLibelle } from '../noyau/genres.ts';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BarreProgression, Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
-import { cellule, date, euros, montant, pourcent } from '../composants/format.ts';
+import { cellule, date, euros, pourcent } from '../composants/format.ts';
 import { useModele } from '../data/donnees.ts';
 import { useEcrire } from '../data/ecritures.ts';
 import { STATUTS_TRAVAUX, type Cellule, type StatutTravaux } from '../noyau/cellules.ts';
@@ -627,7 +628,7 @@ export function FichePoste() {
                 {detailChiffrage.map(([libelle, v]) => (
                   <div key={libelle} className="flex justify-between gap-3">
                     <dt className="text-slate-600 dark:text-slate-400">{libelle}</dt>
-                    <dd className="tabular-nums">{/ HT$/.test(libelle) ? montant(v) : cellule(v)}</dd>
+                    <dd className="tabular-nums">{valeurSelonLibelle(libelle, v)}</dd>
                   </div>
                 ))}
               </dl>

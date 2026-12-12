@@ -4,7 +4,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Carte, Chargement, Erreur, TitreEcran } from '../composants/Base.tsx';
-import { cellule, date as formatDate, euros } from '../composants/format.ts';
+import { afficherValeur } from '../noyau/genres.ts';
 import { useEntrees, useModele, useModeDemo } from '../data/donnees.ts';
 import { useEtatEcritures, useSaisir } from '../data/ecritures.ts';
 import { useReglages } from '../data/reglages.ts';
@@ -36,26 +36,14 @@ function ecrireSeance(s: Seance | null) {
   else sessionStorage.removeItem(CLE_SEANCE);
 }
 
-const POURCENT = new Intl.NumberFormat('fr-FR', {
-  style: 'percent',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 3,
-});
 const NOMBRE = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
 
-function afficher(genre: GenreEntree, v: Cellule): string {
-  if (v === null) return '—';
-  const n = typeof v === 'number' ? v : null;
-  if (genre === 'pourcent' && n !== null) return POURCENT.format(n);
-  if (genre === 'montant' && n !== null) return euros(n);
-  if (genre === 'nombre' && n !== null) return NOMBRE.format(n);
-  if (genre === 'date') return formatDate(typeof v === 'string' ? v : null);
-  return cellule(v);
-}
+const afficher = (genre: GenreEntree, v: Cellule): string => afficherValeur(genre, v);
 
 /** Pas des boutons + / − selon le genre et l'ordre de grandeur. */
 function pas(genre: GenreEntree, v: number): number {
   if (genre === 'pourcent') return 0.0005; // 0,05 point
+  if (genre === 'points') return 0.05;
   if (genre === 'nombre') return 1;
   const a = Math.abs(v);
   return a >= 100_000 ? 5_000 : a >= 10_000 ? 1_000 : a >= 1_000 ? 100 : 10;
@@ -118,7 +106,7 @@ function Ecart({
   const texte =
     genre === 'pourcent'
       ? `${d > 0 ? '+' : '−'}${NOMBRE.format(Math.abs(d) * 100)} pt`
-      : `${d > 0 ? '+' : '−'}${euros(Math.abs(d))}`;
+      : `${d > 0 ? '+' : '−'}${afficherValeur('montant', Math.abs(d))}`;
   return (
     <span
       className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
@@ -212,7 +200,8 @@ function Editeur({
     setTexte(versSaisie(e.genre, suivant));
     setErreur(null);
   };
-  const numerique = e.genre === 'montant' || e.genre === 'pourcent' || e.genre === 'nombre';
+  const numerique =
+    e.genre === 'montant' || e.genre === 'pourcent' || e.genre === 'points' || e.genre === 'nombre';
   const champ =
     'min-h-12 w-full rounded-xl bg-white px-3 text-lg font-semibold tabular-nums ring-1 ring-slate-300 focus:ring-2 focus:ring-teal-600 focus:outline-none dark:bg-slate-900 dark:ring-slate-700';
 
@@ -265,14 +254,14 @@ function Editeur({
                 setTexte(ev.target.value);
                 setErreur(null);
               }}
-              className={`${champ} ${e.genre === 'pourcent' || e.genre === 'montant' ? 'pr-9' : ''}`}
+              className={`${champ} ${e.genre === 'pourcent' || e.genre === 'points' || e.genre === 'montant' ? 'pr-9' : ''}`}
             />
-            {(e.genre === 'pourcent' || e.genre === 'montant') && (
+            {(e.genre === 'pourcent' || e.genre === 'points' || e.genre === 'montant') && (
               <span
                 className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-slate-500"
                 aria-hidden
               >
-                {e.genre === 'pourcent' ? '%' : '€'}
+                {e.genre === 'montant' ? '€' : '%'}
               </span>
             )}
           </div>

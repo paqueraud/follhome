@@ -12,3 +12,4 @@ export * from './urgences.ts';
 export * from './ecriture.ts';
 export * from './ajout.ts';
 export * from './entrees.ts';
+export * from './genres.ts';

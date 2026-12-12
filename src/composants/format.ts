@@ -83,5 +83,6 @@ export function cellule(c: Cellule): string {
 /** Montant si c'est un nombre, sinon la cellule telle quelle. */
 export function montant(c: Cellule | undefined): string {
   const n = typeof c === 'number' ? c : enNombre(c ?? null);
-  return n === null ? cellule(c ?? null) : euros(n);
+  // Les centimes s'affichent quand il y en a (mensualités, frais).
+  return n === null ? cellule(c ?? null) : euros(n, !Number.isInteger(Math.round(n * 100) / 100));
 }

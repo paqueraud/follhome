@@ -6,6 +6,7 @@
 import { enDate, enNombre, estVide, type Cellule, type Grille } from './cellules.ts';
 import { commencePar, memeLibelle, normaliser } from './libelles.ts';
 import type { ReponseLire } from './modele.ts';
+import { genreValeur, type GenreValeur } from './genres.ts';
 import { analyserSynthese, colonneLibelles } from './synthese.ts';
 
 /** Ce que le script sait d'une cellule de saisie et que les valeurs seules ne disent pas. */
@@ -21,7 +22,7 @@ export interface MetaSaisie {
   choix: string[] | null;
 }
 
-export type GenreEntree = 'montant' | 'pourcent' | 'date' | 'nombre' | 'texte' | 'choix';
+export type GenreEntree = GenreValeur;
 
 export interface Entree {
   /** Clé stable : onglet + libellé + colonne (indépendante du numéro de ligne). */
@@ -59,26 +60,9 @@ function estBlocDonnees(bloc: string | null): boolean {
   return n.startsWith(normaliser(TITRE_DONNEES));
 }
 
-/** Genre d'une saisie : d'abord le format de la cellule, puis la valeur, puis le libellé. */
+/** Genre d'une saisie : voir `genres.ts` (règle commune à tous les écrans). */
 export function genreEntree(libelle: string, valeur: Cellule, meta?: MetaSaisie): GenreEntree {
-  if (meta?.choix && meta.choix.length > 0) return 'choix';
-  const f = meta?.format ?? '';
-  if (f.includes('%')) return 'pourcent';
-  if (/[dj].*[m].*[ya]|[ya].*[m].*[dj]/i.test(f) && !f.includes('#') && !f.includes('0')) return 'date';
-  if (f.includes('€') || /eur/i.test(f)) return 'montant';
-  if (typeof valeur === 'string' && enDate(valeur)) return 'date';
-  const n = normaliser(libelle);
-  if (typeof valeur === 'number' || enNombre(valeur) !== null || estVide(valeur)) {
-    if (/\btaux\b|%|pourcentage/.test(n) && (valeur === null || Math.abs(Number(enNombre(valeur))) < 1)) {
-      return 'pourcent';
-    }
-    if (/\bdate\b/.test(n)) return 'date';
-    if (/durée|duree|\bmois\b|\bans?\b|années|annees|jours|semaines|nombre|\bnb\b|âge|age\b/.test(n)) {
-      return 'nombre';
-    }
-    return 'montant';
-  }
-  return 'texte';
+  return genreValeur(libelle, valeur, meta ?? {});
 }
 
 const cleEntree = (onglet: string, libelle: string, variante: string) =>
@@ -183,11 +167,13 @@ export function validerEntree(e: Entree, brut: Cellule, revenusAutorises: boolea
   switch (e.genre) {
     case 'montant':
     case 'nombre':
+    case 'points':
     case 'pourcent': {
       const n = enNombre(brut);
       if (n === null || !Number.isFinite(n) || Math.abs(n) >= 1e10)
         return { ok: false, erreur: 'nombre_invalide' };
       if (e.genre === 'pourcent' && (n < -1 || n > 1)) return { ok: false, erreur: 'nombre_invalide' };
+      if (e.genre === 'points' && (n < -100 || n > 100)) return { ok: false, erreur: 'nombre_invalide' };
       return { ok: true, valeur: Math.round(n * 1e8) / 1e8 };
     }
     case 'date': {
@@ -214,8 +200,8 @@ export function depuisSaisie(genre: GenreEntree, texte: string): Cellule {
     const n = enNombre(t.replace('%', ''));
     return n === null ? t : Math.round((n / 100) * 1e8) / 1e8;
   }
-  if (genre === 'montant' || genre === 'nombre') {
-    const n = enNombre(t.replace('€', ''));
+  if (genre === 'montant' || genre === 'nombre' || genre === 'points') {
+    const n = enNombre(t.replace('€', '').replace('%', ''));
     return n === null ? t : n;
   }
   return t;

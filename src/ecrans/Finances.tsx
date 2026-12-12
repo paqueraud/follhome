@@ -5,7 +5,8 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Carte, Chargement, Erreur, Pastille, TitreEcran } from '../composants/Base.tsx';
 import { IconeAlerte, IconeChevron, IconeCoche } from '../composants/Icones.tsx';
-import { cellule, date, euros, pourcent } from '../composants/format.ts';
+import { cellule, date, euros } from '../composants/format.ts';
+import { valeurSelonLibelle } from '../noyau/genres.ts';
 import { useModele } from '../data/donnees.ts';
 import { aujourdhuiParis } from '../data/temps.ts';
 import { enDate, estVide, type Cellule } from '../noyau/cellules.ts';
@@ -24,21 +25,9 @@ const NB_DECAISSEMENTS = 12;
 // ---------------------------------------------------------------------------
 // Mise en forme selon le contexte (libellé de ligne ou en-tête de colonne)
 
-const MOTS_POURCENT = ['taux', 'endettement', '%'];
-const MOTS_SANS_UNITE = ['durée', 'duree', 'mois', '(ans)', 'années', 'annees', 'nombre', 'n°'];
-
-/** Une cellule mise en forme d'après le libellé qui la décrit. */
+/** Une cellule mise en forme d'après le libellé qui la décrit (règle commune : noyau/genres.ts). */
 function valeurEnClair(c: Cellule | undefined, contexte: string): string {
-  if (c === null || c === undefined || estVide(c)) return '—';
-  const d = enDate(c);
-  if (d) return date(d);
-  if (typeof c === 'number') {
-    const n = normaliser(contexte);
-    if (Math.abs(c) < 1 && MOTS_POURCENT.some((m) => n.includes(m))) return pourcent(c);
-    if (MOTS_SANS_UNITE.some((m) => n.includes(m))) return cellule(c);
-    return euros(c);
-  }
-  return cellule(c);
+  return valeurSelonLibelle(contexte, c);
 }
 
 function estNombre(c: Cellule | undefined): boolean {
@@ -568,7 +557,9 @@ function ProchainsDecaissements({
             <p className="text-sm tabular-nums">{date(l.date)}</p>
             {l.phase && <p className="truncate text-xs text-slate-600 dark:text-slate-400">{l.phase}</p>}
           </div>
-          <p className="shrink-0 text-right text-sm font-semibold tabular-nums">{euros(l.totalDecaisse)}</p>
+          <p className="shrink-0 text-right text-sm font-semibold tabular-nums">
+            {valeurSelonLibelle('Montant', l.totalDecaisse)}
+          </p>
         </li>
       ))}
     </ul>

@@ -1529,6 +1529,83 @@ var Noyau = (function(exports) {
 			principal
 		};
 	}
+	// src/noyau/genres.ts
+	var RE_POURCENT = /%|\btaux\b|\btva\b|pourcentage|\bpart\b|quotit[ée]|endettement|proportion|\bratio\b/;
+	/** Libellés de parts ou de ratios : 1 veut dire 100 %. */
+	var RE_PART = /\bpart\b|\btva\b|quotit[ée]|proportion|endettement|\bratio\b/;
+	var RE_EUROS = /€|\beuros?\b|taux horaire|\bht\b|\bttc\b|\bprix\b|montant|co[uû]t\b|mensualit[ée]/;
+	var RE_NOMBRE = /dur[ée]e|\bmois\b|\bans?\b|ann[ée]es?|\bjours?\b|semaines?|nombre|\bnb\b|\b[âa]ge\b|trimestres?|\bn°|heures?|quantit[ée]|surface|\bm[²2]\b|unit[ée]s?\b/;
+	function estFormatDate(f) {
+		return /[dj]/i.test(f) && /m/i.test(f) && /[ya]/i.test(f) && !/[#0]/.test(f);
+	}
+	function genreValeur(libelle, valeur, indices = {}) {
+		if (indices.choix && indices.choix.length > 0) return "choix";
+		const f = indices.format ?? "";
+		if (f.includes("%")) return "pourcent";
+		if (f && estFormatDate(f)) return "date";
+		if (f.includes("€") || /\[\$?eur/i.test(f)) return "montant";
+		const v = valeur ?? null;
+		if (typeof v === "string" && enDate(v)) return "date";
+		if (typeof v === "boolean") return "texte";
+		const n = enNombre(v);
+		if (typeof v === "string" && n === null && !estVide(v)) return "texte";
+		const l = normaliser(libelle);
+		if (RE_EUROS.test(l)) return "montant";
+		if (RE_POURCENT.test(l)) {
+			if (n === null) return l.includes("%") && !RE_PART.test(l) ? "points" : "pourcent";
+			const a = Math.abs(n);
+			if (a > 1) return "points";
+			if (a === 1) return RE_PART.test(l) ? "pourcent" : "points";
+			if (l.includes("%") && !RE_PART.test(l) && a >= .2) return "points";
+			return "pourcent";
+		}
+		if (/\bdate\b/.test(l) && n === null) return "date";
+		if (RE_NOMBRE.test(l)) return "nombre";
+		return "montant";
+	}
+	var NOMBRE = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 3 });
+	var NOMBRE_TAUX = new Intl.NumberFormat("fr-FR", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 3
+	});
+	/** 3,6 → « 3,60 % » (un taux garde ses deux décimales), 100 → « 100 % ». */
+	function enPourcent(points) {
+		const p = Math.round(points * 1e6) / 1e6;
+		return `${Number.isInteger(p) ? NOMBRE.format(p) : NOMBRE_TAUX.format(p)} %`;
+	}
+	var EUROS = new Intl.NumberFormat("fr-FR", {
+		style: "currency",
+		currency: "EUR",
+		maximumFractionDigits: 0
+	});
+	var EUROS_CENTIMES = new Intl.NumberFormat("fr-FR", {
+		style: "currency",
+		currency: "EUR"
+	});
+	/** Affiche une valeur selon son genre : rien n'est arrondi au point de perdre une décimale utile. */
+	function afficherValeur(genre, valeur) {
+		const v = valeur ?? null;
+		if (v === null || estVide(v)) return "—";
+		if (genre === "date") {
+			const d = enDate(v);
+			if (d) {
+				const [a, m, j] = d.split("-");
+				return `${j}/${m}/${a}`;
+			}
+		}
+		const n = typeof v === "number" ? v : null;
+		if (n === null) return String(v);
+		switch (genre) {
+			case "pourcent": return enPourcent(n * 100);
+			case "points": return enPourcent(n);
+			case "montant": return (Number.isInteger(Math.round(n * 100) / 100) ? EUROS : EUROS_CENTIMES).format(n);
+			default: return NOMBRE.format(n);
+		}
+	}
+	/** Raccourci : affiche une cellule d'après le libellé qui la décrit. */
+	function valeurSelonLibelle(libelle, valeur, indices) {
+		return afficherValeur(genreValeur(libelle, valeur, indices), valeur);
+	}
 	// src/noyau/entrees.ts
 	var ONGLET_SYNTHESE = "Synthèse";
 	var ONGLET_JALONS = "Jalons";
@@ -1541,22 +1618,9 @@ var Noyau = (function(exports) {
 		if (!bloc) return false;
 		return normaliser(bloc).replace(/^\d+\.\s*/, "").startsWith(normaliser(TITRE_DONNEES));
 	}
-	/** Genre d'une saisie : d'abord le format de la cellule, puis la valeur, puis le libellé. */
+	/** Genre d'une saisie : voir `genres.ts` (règle commune à tous les écrans). */
 	function genreEntree(libelle, valeur, meta) {
-		if (meta?.choix && meta.choix.length > 0) return "choix";
-		const f = meta?.format ?? "";
-		if (f.includes("%")) return "pourcent";
-		if (/[dj].*[m].*[ya]|[ya].*[m].*[dj]/i.test(f) && !f.includes("#") && !f.includes("0")) return "date";
-		if (f.includes("€") || /eur/i.test(f)) return "montant";
-		if (typeof valeur === "string" && enDate(valeur)) return "date";
-		const n = normaliser(libelle);
-		if (typeof valeur === "number" || enNombre(valeur) !== null || estVide(valeur)) {
-			if (/\btaux\b|%|pourcentage/.test(n) && (valeur === null || Math.abs(Number(enNombre(valeur))) < 1)) return "pourcent";
-			if (/\bdate\b/.test(n)) return "date";
-			if (/durée|duree|\bmois\b|\bans?\b|années|annees|jours|semaines|nombre|\bnb\b|âge|age\b/.test(n)) return "nombre";
-			return "montant";
-		}
-		return "texte";
+		return genreValeur(libelle, valeur, meta ?? {});
 	}
 	var cleEntree = (onglet, libelle, variante) => `${normaliser(onglet)}|${normaliser(libelle)}|${variante}`;
 	/** Liste les données d'entrée des onglets fournis, avec ce qui est modifiable. */
@@ -1652,6 +1716,7 @@ var Noyau = (function(exports) {
 		switch (e.genre) {
 			case "montant":
 			case "nombre":
+			case "points":
 			case "pourcent": {
 				const n = enNombre(brut);
 				if (n === null || !Number.isFinite(n) || Math.abs(n) >= 1e10) return {
@@ -1659,6 +1724,10 @@ var Noyau = (function(exports) {
 					erreur: "nombre_invalide"
 				};
 				if (e.genre === "pourcent" && (n < -1 || n > 1)) return {
+					ok: false,
+					erreur: "nombre_invalide"
+				};
+				if (e.genre === "points" && (n < -100 || n > 100)) return {
 					ok: false,
 					erreur: "nombre_invalide"
 				};
@@ -1703,8 +1772,8 @@ var Noyau = (function(exports) {
 			const n = enNombre(t.replace("%", ""));
 			return n === null ? t : Math.round(n / 100 * 1e8) / 1e8;
 		}
-		if (genre === "montant" || genre === "nombre") {
-			const n = enNombre(t.replace("€", ""));
+		if (genre === "montant" || genre === "nombre" || genre === "points") {
+			const n = enNombre(t.replace("€", "").replace("%", ""));
 			return n === null ? t : n;
 		}
 		return t;
@@ -1749,6 +1818,7 @@ var Noyau = (function(exports) {
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
 	exports.TABLEAU_AJOUT = TABLEAU_AJOUT;
 	exports.TITRE_DATES_CLES = TITRE_DATES_CLES;
+	exports.afficherValeur = afficherValeur;
 	exports.ajouterJours = ajouterJours;
 	exports.analyserSynthese = analyserSynthese;
 	exports.appliquerAjout = appliquerAjout;
@@ -1790,6 +1860,7 @@ var Noyau = (function(exports) {
 	exports.filtrerSynthese = filtrerSynthese;
 	exports.formuleRepere = formuleRepere;
 	exports.genreEntree = genreEntree;
+	exports.genreValeur = genreValeur;
 	exports.groupeRappel = groupeRappel;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
@@ -1813,6 +1884,7 @@ var Noyau = (function(exports) {
 	exports.trouverLigne = trouverLigne;
 	exports.trouverLigneEnTetes = trouverLigneEnTetes;
 	exports.trouverOnglet = trouverOnglet;
+	exports.valeurSelonLibelle = valeurSelonLibelle;
 	exports.valeursAjout = valeursAjout;
 	exports.validerAjout = validerAjout;
 	exports.validerEcriture = validerEcriture;

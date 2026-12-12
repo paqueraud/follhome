@@ -27,7 +27,7 @@ describe('écran Finances (démonstration)', () => {
     expect(await screen.findByRole('heading', { name: 'Finances' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Chiffres clés' })).toBeInTheDocument();
     expect(screen.getAllByText('Coût total du crédit').length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/74\s350\s€/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/74\s350,27\s€/).length).toBeGreaterThan(0);
     // Colonnes b et c du taux d'endettement.
     expect(screen.getAllByText(/33,12\s%/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/28,75\s%/).length).toBeGreaterThan(0);
