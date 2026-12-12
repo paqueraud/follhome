@@ -1,5 +1,6 @@
 // Jalons : liste chronologique, puis fiche détaillée avec changement de statut.
 import { Link, useParams } from 'react-router-dom';
+import { BoutonAjouter } from '../composants/BoutonAjouter.tsx';
 import { Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { NoteJourOuvre, TexteEcheance } from '../composants/Echeance.tsx';
 import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
@@ -66,6 +67,7 @@ export function ListeJalons() {
           </li>
         ))}
       </ul>
+      <BoutonAjouter type="jalon" />
     </div>
   );
 }

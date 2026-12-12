@@ -511,6 +511,19 @@ function aFaire(d: (n: number) => string): Grille {
   ];
 }
 
+/** Repère de Planification : la dernière date clé qui précède, comme dans un vrai classeur. */
+const DATES_CLES_DEMO: [string, number][] = [
+  ['Promesse de vente', 0],
+  ['Fin de rétractation', 7],
+  ['Acte d’achat', 60],
+  ['Déménagement', 90],
+];
+function repereDe(ecart: number | null): Cellule[] {
+  if (ecart === null) return [_, _];
+  const r = [...DATES_CLES_DEMO].reverse().find(([, j]) => j <= ecart) ?? DATES_CLES_DEMO[0]!;
+  return [r[0], ecart - r[1]];
+}
+
 function planification(d: (n: number) => string): Grille {
   const lignes = DEMARCHES.map(([, lib, ecart, statut, resp, avec, comment, impact], i): Cellule[] => [
     i + 1,
@@ -522,8 +535,7 @@ function planification(d: (n: number) => string): Grille {
     avec,
     comment,
     impact,
-    ecart === null ? _ : 'Promesse de vente',
-    ecart,
+    ...repereDe(ecart),
   ]);
   // Ordre différent de « À faire » : la jointure se fait par le N°, pas par la position.
   lignes.reverse();

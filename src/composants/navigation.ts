@@ -7,6 +7,7 @@ import {
   IconeCalendrier,
   IconeDrapeau,
   IconeEuro,
+  IconeFrise,
   IconeListe,
   IconeLoupe,
   IconeOutils,
@@ -23,7 +24,7 @@ export interface EntreeNav {
 /** Les cinq entrées de la barre du bas. */
 export const NAV_PRINCIPALE: EntreeNav[] = [
   { chemin: '/', libelle: 'Accueil', Icone: IconeAccueil },
-  { chemin: '/echeances', libelle: 'Échéances', Icone: IconeCalendrier },
+  { chemin: '/frise', libelle: 'Frise', Icone: IconeFrise },
   { chemin: '/jalons', libelle: 'Jalons', Icone: IconeDrapeau },
   { chemin: '/a-faire', libelle: 'À faire', Icone: IconeListe },
   { chemin: '/plus', libelle: 'Plus', Icone: IconePlus },
@@ -31,6 +32,7 @@ export const NAV_PRINCIPALE: EntreeNav[] = [
 
 /** Les écrans rangés dans « Plus » (et listés directement dans le menu latéral). */
 export const NAV_SECONDAIRE: EntreeNav[] = [
+  { chemin: '/echeances', libelle: 'Échéances', Icone: IconeCalendrier },
   { chemin: '/vigilance', libelle: 'Vigilance', Icone: IconeBouclier },
   { chemin: '/finances', libelle: 'Finances', Icone: IconeEuro },
   { chemin: '/travaux', libelle: 'Travaux', Icone: IconeOutils },

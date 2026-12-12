@@ -4,7 +4,7 @@ Le script fait le lien entre l'application et les deux classeurs Google Sheets. 
 
 | Fichier           | Rôle                                                                                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Code.gs`         | Points d'entrée (lecture, diagnostic), jeton, cache, fonctions à lancer depuis l'éditeur.                                                             |
+| `Code.gs`         | Points d'entrée (lecture, écriture, ajout, diagnostic), jeton, cache, fonctions à lancer depuis l'éditeur.                                            |
 | `Noyau.gs`        | **Généré** par `npm run script:noyau` à partir de `src/noyau/` : lecture des onglets, confidentialité, dates, urgences. Ne pas le modifier à la main. |
 | `appsscript.json` | Manifeste : fuseau Europe/Paris, publication web, autorisations.                                                                                      |
 
@@ -80,6 +80,17 @@ Quand `Code.gs` ou `Noyau.gs` change dans le dépôt :
 2. **Déployer → Gérer les déploiements**, crayon sur le déploiement existant, **Version : Nouvelle version**, **Déployer**.
 
 L'adresse `/exec` ne change pas. Ne créez pas de « Nouveau déploiement » : cela change l'adresse et oblige à reconfigurer les téléphones.
+
+## Ce que le script modifie dans les classeurs
+
+- **Écriture** : seulement les colonnes de la liste fermée (statuts, « Fait le », notes, et les colonnes de suivi des travaux). Une cellule qui contient une formule n'est jamais écrasée.
+- **Ajout** (version 1.2.0) : une nouvelle ligne dans « Jalons », « À faire » (avec sa ligne « Planification ») ou « Points de vigilance ».
+  - Elle est insérée au bon endroit : ordre des dates pour les jalons et la vigilance, fin de la catégorie pour une démarche.
+  - La ligne voisine est copiée : formules, listes déroulantes et mises en forme suivent. Ses valeurs sont effacées.
+  - La date d'un jalon ou d'un point de vigilance devient une formule calée sur un repère de « DATES CLÉS CALCULÉES » (par exemple `=$B$11-2`), ou une date fixe.
+  - Une démarche reçoit son repère et son décalage dans « Planification » : les formules existantes calculent ses dates.
+  - Aucune formule déjà présente n'est modifiée. Pour annuler un ajout, supprimez la ligne dans le classeur.
+- À vérifier une fois : si une formule du classeur compte les lignes d'un tableau sur une plage fermée (par exemple `E46:E90`), une ligne ajoutée **après la dernière** n'y entre pas. Préférez des plages ouvertes (`E46:E`).
 
 ## Avec clasp (facultatif)
 

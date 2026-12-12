@@ -29,21 +29,74 @@ function versValeursSheets(g: Grille): unknown[][] {
 type Formules = Record<string, Set<string>>;
 
 function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) {
-  const valeurs = Object.fromEntries(Object.entries(onglets).map(([nom, g]) => [nom, versValeursSheets(g)]));
+  const valeurs: Record<string, unknown[][]> = Object.fromEntries(
+    Object.entries(onglets).map(([nom, g]) => [nom, versValeursSheets(g)]),
+  );
+  // Formules par cellule, décalées avec les insertions de lignes comme dans Sheets.
+  const f: Record<string, string[][]> = Object.fromEntries(
+    Object.keys(valeurs).map((nom) => [
+      nom,
+      valeurs[nom]!.map((l, i) =>
+        l.map((_, k) => (formules[nom]?.has(`${i + 1}:${k + 1}`) ? '=FORMULE()' : '')),
+      ),
+    ]),
+  );
+  const largeurDe = (nom: string) => Math.max(1, ...valeurs[nom]!.map((l) => l.length));
+  const caseDe = (nom: string, r: number, c: number) => {
+    while (valeurs[nom]!.length < r) valeurs[nom]!.push([]);
+    while (f[nom]!.length < r) f[nom]!.push([]);
+    const v = valeurs[nom]![r - 1]!;
+    const fl = f[nom]![r - 1]!;
+    while (v.length < c) v.push('');
+    while (fl.length < c) fl.push('');
+    return { v, fl };
+  };
+  const inserer = (nom: string, indice: number) => {
+    valeurs[nom]!.splice(
+      indice,
+      0,
+      Array.from({ length: largeurDe(nom) }, () => ''),
+    );
+    f[nom]!.splice(
+      indice,
+      0,
+      Array.from({ length: largeurDe(nom) }, () => ''),
+    );
+  };
   const feuilles = Object.keys(valeurs).map((nom) => ({
     getName: () => nom,
     getDataRange: () => ({ getValues: () => valeurs[nom]!.map((l) => [...l]) }),
-    getRange: (r: number, c: number) => ({
-      getFormula: () => (formules[nom]?.has(`${r}:${c}`) ? '=FORMULE()' : ''),
+    getLastColumn: () => largeurDe(nom),
+    insertRowAfter: (r: number) => inserer(nom, r),
+    insertRowBefore: (r: number) => inserer(nom, r - 1),
+    getRange: (r: number, c: number, nl = 1, nc = 1) => ({
+      r,
+      c,
+      getFormula: () => f[nom]![r - 1]?.[c - 1] ?? '',
       getValue: () => valeurs[nom]![r - 1]?.[c - 1] ?? '',
       setValue: (v: unknown) => {
-        const ligne = valeurs[nom]![r - 1]!;
-        while (ligne.length < c) ligne.push('');
-        ligne[c - 1] = v;
+        const x = caseDe(nom, r, c);
+        x.v[c - 1] = v;
+        x.fl[c - 1] = '';
+      },
+      setFormula: (formule: string) => {
+        const x = caseDe(nom, r, c);
+        x.fl[c - 1] = formule;
+        x.v[c - 1] = 'FORMULE';
+      },
+      copyTo: (dest: { r: number; c: number }) => {
+        for (let i = 0; i < nl; i++) {
+          for (let k = 0; k < nc; k++) {
+            const src = caseDe(nom, r + i, c + k);
+            const d = caseDe(nom, dest.r + i, dest.c + k);
+            d.v[dest.c + k - 1] = src.v[c + k - 1];
+            d.fl[dest.c + k - 1] = src.fl[c + k - 1]!;
+          }
+        }
       },
     }),
   }));
-  return { getSpreadsheetTimeZone: () => 'Europe/Paris', getSheets: () => feuilles, valeurs };
+  return { getSpreadsheetTimeZone: () => 'Europe/Paris', getSheets: () => feuilles, valeurs, formules: f };
 }
 
 function charger(proprietes: Record<string, string>, formulesEnPlus: Record<string, string[]> = {}) {
@@ -344,6 +397,114 @@ describe('script Apps Script', () => {
     it('refuse d’écrire quand le verrou est pris', () => {
       s.verrouiller();
       expect(ecrire({ ...jalon, colonne: 'statut', valeur: 'Fait' }).erreur).toBe('occupe');
+    });
+  });
+
+  describe('ajout', () => {
+    const ajouter = (ajout: Record<string, unknown>) => s.post({ action: 'ajouter', jeton: JETON, ajout });
+    const principal = () => s.classeurs['id-principal']!;
+    const ligneOu = (onglet: string, libelle: string) =>
+      principal().valeurs[onglet]!.findIndex((l) => l.includes(libelle)) + 1;
+
+    it('insère un jalon dans l’ordre chronologique, avec une formule calée sur le repère', () => {
+      const avant = principal().valeurs.Jalons!.length;
+      const r = ajouter({
+        type: 'jalon',
+        libelle: 'Visite de pré-réception',
+        date: { mode: 'repere', repere: 'Acte d’achat', decalage: -2 },
+        statut: 'À faire',
+        qui: 'Les deux',
+        regle: 'Deux jours avant l’acte',
+      });
+      expect(r).toMatchObject({ ok: true, numero: 18, onglet: 'Jalons', date: '2027-03-12' });
+      expect(principal().valeurs.Jalons!.length).toBe(avant + 1);
+      const l = ligneOu('Jalons', 'Visite de pré-réception');
+      expect(l).toBe(r.ligne);
+      // Formule de date relative au repère « Acte d’achat » (B11), sans préfixe d'onglet.
+      expect(principal().formules.Jalons![l - 1]![1]).toBe('=$B$11-2');
+      const ligne = principal().valeurs.Jalons![l - 1]!;
+      expect(ligne[0]).toBe(18);
+      expect(ligne[3]).toBe('Les deux');
+      expect(ligne[4]).toBe('À faire');
+      // La ligne qui précède porte une date antérieure ou égale, la suivante une date postérieure.
+      expect(s.cache.size).toBe(0);
+      const relu = s.get({ action: 'lire', jeton: JETON });
+      expect(JSON.stringify(relu.principal.Jalons)).toContain('Visite de pré-réception');
+    });
+
+    it('insère un point de vigilance à date fixe', () => {
+      const r = ajouter({
+        type: 'vigilance',
+        libelle: 'Vérifier le compteur d’eau',
+        date: { mode: 'fixe', valeur: '20/01/2027' },
+        statut: 'À faire',
+        qui: 'Vous',
+        risque: 'Facture surprise',
+        parade: 'Relever à l’état des lieux',
+      });
+      expect(r).toMatchObject({ ok: true, onglet: 'Points de vigilance', date: '2027-01-20' });
+      const l = ligneOu('Points de vigilance', 'Vérifier le compteur d’eau');
+      const v = principal().valeurs['Points de vigilance']![l - 1]!;
+      expect(Object.prototype.toString.call(v[1])).toBe('[object Date]'); // Date du contexte vm
+      expect(v[5]).toBe('Facture surprise');
+    });
+
+    it('insère une démarche à la fin de sa catégorie, et sa ligne dans Planification', () => {
+      const r = ajouter({
+        type: 'demarche',
+        libelle: 'Résilier l’abonnement internet',
+        categorie: '5. Déménagement',
+        date: { mode: 'repere', repere: 'Déménagement', decalage: -10 },
+        statut: 'À faire',
+        qui: 'Vous',
+        avecQui: 'Fournisseur',
+        commentFaire: 'Par courrier recommandé',
+        impact: 'Double abonnement',
+      });
+      expect(r).toMatchObject({ ok: true, onglet: 'À faire', numero: 19 });
+      const af = principal().valeurs['À faire']!;
+      const l = ligneOu('À faire', 'Résilier l’abonnement internet');
+      expect(af[l - 2]![1]).toBe('5. Déménagement');
+      expect(af[l - 1]![1]).toBe('5. Déménagement');
+      expect(af[l]![1]).not.toBe('5. Déménagement');
+      // Date cible : formule copiée, gardée.
+      expect(principal().formules['À faire']![l - 1]![4]).toBe('=FORMULE()');
+      const lp = ligneOu('Planification', 'Résilier l’abonnement internet');
+      expect(lp).toBe(r.lignePlanification);
+      const p = principal().valeurs.Planification![lp - 1]!;
+      expect(p[0]).toBe(19);
+      expect(p.slice(6, 11)).toEqual([
+        'Fournisseur',
+        'Par courrier recommandé',
+        'Double abonnement',
+        'Déménagement',
+        -10,
+      ]);
+      // Statut de Planification : formule copiée, gardée.
+      expect(principal().formules.Planification![lp - 1]![4]).toBe('=FORMULE()');
+    });
+
+    it.each([
+      [{ type: 'autre' }, 'type_invalide'],
+      [{ libelle: '  ' }, 'libelle_manquant'],
+      [{ date: { mode: 'repere', repere: 'Inconnu', decalage: 0 } }, 'repere_introuvable'],
+      [{ date: { mode: 'repere', repere: 'Acte d’achat', decalage: 1.5 } }, 'decalage_invalide'],
+      [{ type: 'demarche', categorie: 'Inventée' }, 'categorie_inconnue'],
+      [
+        { type: 'demarche', date: { mode: 'fixe', valeur: '2027-01-01' }, categorie: '3. Achat' },
+        'date_invalide',
+      ],
+    ])('refuse %o', (modif, erreur) => {
+      const base = {
+        type: 'jalon',
+        libelle: 'Essai',
+        date: { mode: 'repere', repere: 'Acte d’achat', decalage: 0 },
+        statut: 'À faire',
+        qui: '',
+      };
+      const avant = JSON.stringify(principal().valeurs);
+      expect(ajouter({ ...base, ...modif }).erreur).toBe(erreur);
+      expect(JSON.stringify(principal().valeurs)).toBe(avant);
     });
   });
 });

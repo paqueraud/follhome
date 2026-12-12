@@ -6,6 +6,7 @@ import { useCallback } from 'react';
 import { superposer, useEtatEcritures } from './ecritures.ts';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { construireModele } from '../noyau/analyse.ts';
+import { contexteAjout, type ContexteAjout } from '../noyau/ajout.ts';
 import type { Modele, ReponseLire } from '../noyau/modele.ts';
 import { lireScript } from './client.ts';
 import { estModeDemo, useReglages, type Reglages } from './reglages.ts';
@@ -71,6 +72,25 @@ export function useModele() {
     staleTime: 5 * 60_000,
     retry: 1,
     ...(gardees ? { initialData: gardees, initialDataUpdatedAt: Date.parse(gardees.luLe) || 0 } : {}),
+  });
+}
+
+/** Ce qu'il faut pour proposer un ajout (repères, catégories, responsables), modifications en attente comprises. */
+export function useContexteAjout() {
+  const r = useReglages();
+  const source = cleSource(r);
+  const { file, demo } = useEtatEcritures();
+  const select = useCallback(
+    (d: ReponseLire) => contexteAjout(superposer(d, source).principal),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, file, demo],
+  );
+  return useQuery<ReponseLire, Error, ContexteAjout>({
+    queryKey: ['lire', source],
+    queryFn: () => lireDonnees(r),
+    select,
+    staleTime: 5 * 60_000,
+    retry: 1,
   });
 }
 

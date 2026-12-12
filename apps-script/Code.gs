@@ -15,7 +15,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.1.0';
+var VERSION_SCRIPT = '1.2.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -43,6 +43,7 @@ function doPost(e) {
     }
     verifierJeton_(corps.jeton);
     if (corps.action === 'ecrire') return ecrire_(corps);
+    if (corps.action === 'ajouter') return ajouter_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -285,10 +286,12 @@ function trouverFeuille_(classeur, nom) {
   );
 }
 
+var COLONNES_DATE_ = { faitLe: 1, datePrevue: 1, date: 1, dateCible: 1, echeance: 1 };
+
 /** Valeur à écrire dans la cellule : date ISO → objet Date (minuit), null → vide. */
 function valeurPourCellule_(colonne, valeur) {
   if (valeur === null) return '';
-  if ((colonne === 'faitLe' || colonne === 'datePrevue') && typeof valeur === 'string') {
+  if (COLONNES_DATE_[colonne] && typeof valeur === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(valeur)) {
     var p = valeur.split('-');
     return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
   }
@@ -363,6 +366,141 @@ function ecrire_(corps) {
       relue[c.colonne] = convertirValeur_(c.cellule.getValue(), fuseau);
     });
     return { ok: true, ligne: ligne.ligne, valeurs: relue };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Ajout d'un jalon, d'une démarche ou d'un point de vigilance
+// ---------------------------------------------------------------------------
+// Une ligne est insérée au bon endroit du tableau par copie de la ligne voisine
+// (formules, listes déroulantes, mises en forme). Les valeurs copiées sont effacées,
+// les formules copiées sont gardées, sauf la date d'un jalon ou d'un point de vigilance,
+// remplacée par « repère + décalage » ou par une date fixe. Aucune formule existante
+// n'est modifiée.
+
+function grilleConvertie_(feuille, fuseau) {
+  return feuille
+    .getDataRange()
+    .getValues()
+    .map(function (ligne) {
+      return ligne.map(function (v) {
+        return convertirValeur_(v, fuseau);
+      });
+    });
+}
+
+/**
+ * Insère une ligne dans `feuille` selon `pos` ({apres} ou {avant}), copie la ligne voisine,
+ * puis écrit les valeurs. `dateSpeciale` : {colonne, formule | valeur} qui remplace une formule copiée.
+ * Renvoie le numéro de la ligne créée.
+ */
+function insererLigne_(feuille, tableau, pos, valeurs, dateSpeciale) {
+  var nouvelle, modele;
+  if (pos.apres !== undefined) {
+    feuille.insertRowAfter(pos.apres);
+    nouvelle = pos.apres + 1;
+    modele = pos.apres;
+  } else {
+    feuille.insertRowBefore(pos.avant);
+    nouvelle = pos.avant;
+    modele = pos.avant + 1;
+  }
+  var largeur = feuille.getLastColumn();
+  feuille.getRange(modele, 1, 1, largeur).copyTo(feuille.getRange(nouvelle, 1, 1, largeur));
+  // Effacer les valeurs copiées, garder les formules.
+  for (var c = 1; c <= largeur; c++) {
+    var cellule = feuille.getRange(nouvelle, c);
+    if (!cellule.getFormula()) cellule.setValue('');
+  }
+  Object.keys(valeurs).forEach(function (cle) {
+    var k = tableau.colonnes[cle];
+    if (k === undefined) return;
+    var cel = feuille.getRange(nouvelle, k + 1);
+    if (dateSpeciale && cle === dateSpeciale.colonne) {
+      if (dateSpeciale.formule) cel.setFormula(dateSpeciale.formule);
+      else cel.setValue(valeurPourCellule_('date', dateSpeciale.valeur));
+      return;
+    }
+    if (cel.getFormula()) return; // calculée par le classeur (N°, date cible, statut repris…)
+    var v = valeurs[cle];
+    cel.setValue(v === null ? '' : valeurPourCellule_(cle, v));
+  });
+  return nouvelle;
+}
+
+function ajouter_(corps) {
+  var classeur = classeurPrincipal_();
+  if (!classeur) throw erreur_('classeur_non_configure');
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var fuseau = classeur.getSpreadsheetTimeZone();
+    var principal = lireClasseur_(classeur, false);
+    var contexte = Noyau.contexteAjout(principal);
+    var validation = Noyau.validerAjout(corps.ajout, contexte);
+    if (!validation.ok) throw erreur_(validation.erreur);
+    var demande = validation.demande;
+
+    var schema = Noyau.SCHEMAS[Noyau.TABLEAU_AJOUT[demande.type]];
+    var feuille = trouverFeuille_(classeur, schema.onglet);
+    if (!feuille) throw erreur_('onglet_introuvable');
+    var tableau = Noyau.lireTableau(grilleConvertie_(feuille, fuseau), schema);
+    if (!tableau || tableau.lignes.length === 0) throw erreur_('entetes_introuvables');
+
+    var feuillePlanif = null;
+    var tPlanif = null;
+    if (demande.type === 'demarche') {
+      feuillePlanif = trouverFeuille_(classeur, Noyau.SCHEMAS.planification.onglet);
+      if (!feuillePlanif) throw erreur_('onglet_introuvable');
+      tPlanif = Noyau.lireTableau(grilleConvertie_(feuillePlanif, fuseau), Noyau.SCHEMAS.planification);
+      if (!tPlanif) throw erreur_('entetes_introuvables');
+    }
+
+    var date = Noyau.dateDemande(demande.type, demande.date, contexte);
+    var pos = Noyau.positionInsertion(tableau, demande, date);
+    if (!pos) throw erreur_('position_introuvable');
+    var numero = Noyau.prochainNumero(demande.type === 'demarche' ? [tableau, tPlanif] : [tableau]);
+    var valeurs = Noyau.valeursAjout(demande, numero, date);
+
+    // Date d'un jalon ou d'un point de vigilance : formule calée sur le repère, ou date fixe.
+    var dateSpeciale = null;
+    if (demande.type !== 'demarche') {
+      var colonneDate = Noyau.COLONNE_DATE[demande.type];
+      if (demande.date.mode === 'repere') {
+        var repere = contexte.reperes.filter(function (r) {
+          return Noyau.memeLibelle(r.libelle, demande.date.repere);
+        })[0];
+        var ongletReperes = trouverFeuille_(classeur, 'Jalons').getName();
+        dateSpeciale = {
+          colonne: colonneDate,
+          formule: Noyau.formuleRepere(repere, demande.date.decalage, ongletReperes, feuille.getName()),
+        };
+      } else {
+        dateSpeciale = { colonne: colonneDate, valeur: demande.date.valeur };
+      }
+    }
+
+    // Planification d'abord : sa position se calcule sur « À faire » avant l'insertion.
+    var lignePlanif = null;
+    if (tPlanif) {
+      var apres = Noyau.positionPlanification(tableau, tPlanif, pos);
+      var posPlanif = tPlanif.lignes.length ? { apres: apres } : null;
+      if (posPlanif)
+        lignePlanif = insererLigne_(feuillePlanif, tPlanif, posPlanif, valeurs.planification, null);
+    }
+    var ligne = insererLigne_(feuille, tableau, pos, valeurs.principal, dateSpeciale);
+    SpreadsheetApp.flush();
+    viderCache_();
+    return {
+      ok: true,
+      numero: numero,
+      onglet: feuille.getName(),
+      ligne: ligne,
+      lignePlanification: lignePlanif,
+      date: date,
+    };
   } finally {
     verrou.releaseLock();
   }

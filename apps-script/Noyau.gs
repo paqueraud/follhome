@@ -1090,7 +1090,7 @@ var Noyau = (function(exports) {
 		return echeancesOuvertes(elements, aujourdhui).filter((e) => e.ecart < 0 || regles.seuils.includes(e.ecart) || e.avertissement !== null && e.ecart === regles.seuilAvertissement);
 	}
 	// src/noyau/ecriture.ts
-	var LONGUEUR_TEXTE_MAX = 2e3;
+	var LONGUEUR_TEXTE_MAX$1 = 2e3;
 	var COLONNES_DATE = /* @__PURE__ */ new Set(["faitLe", "datePrevue"]);
 	var COLONNES_MONTANT = /* @__PURE__ */ new Set([
 		"devis",
@@ -1156,7 +1156,7 @@ var Noyau = (function(exports) {
 		}
 		return {
 			ok: true,
-			valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX)
+			valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX$1)
 		};
 	}
 	/**
@@ -1206,7 +1206,331 @@ var Noyau = (function(exports) {
 		}
 		return suivante;
 	}
+	// src/noyau/ajout.ts
+	var TITRE_DATES_CLES = "DATES CLÉS CALCULÉES";
+	var LONGUEUR_LIBELLE_MAX = 300;
+	var LONGUEUR_TEXTE_MAX = 2e3;
+	var DECALAGE_MAX = 3650;
+	/** Lit les repères datés de « Jalons », avec leur position (pour écrire une formule). */
+	function lireReperes(grille) {
+		const iTitre = grille.findIndex((l) => l.some((c) => commencePar(c, TITRE_DATES_CLES)));
+		if (iTitre < 0) return [];
+		const reperes = [];
+		for (let i = iTitre + 1; i < grille.length; i++) {
+			const ligne = grille[i] ?? [];
+			if (ligne.every((c) => estVide(c))) break;
+			if (ligne.some((c) => memeLibelle(c, "N°"))) break;
+			const kDate = ligne.findIndex((c) => enDate(c) !== null);
+			const kLibelle = ligne.findIndex((c, k) => k !== kDate && typeof c === "string" && enDate(c) === null && !estVide(c));
+			if (kDate < 0 || kLibelle < 0) continue;
+			reperes.push({
+				libelle: String(ligne[kLibelle]).trim(),
+				date: enDate(ligne[kDate]),
+				ligne: i + 1,
+				colonne: kDate + 1
+			});
+		}
+		return reperes;
+	}
+	/** Lettre(s) de colonne : 1 → A, 27 → AA. */
+	function lettreColonne(n) {
+		let s = "";
+		let x = n;
+		while (x > 0) {
+			const r = (x - 1) % 26;
+			s = String.fromCharCode(65 + r) + s;
+			x = Math.floor((x - 1) / 26);
+		}
+		return s;
+	}
+	/** Formule « repère + décalage », par exemple ='Jalons'!$B$12+30. */
+	function formuleRepere(r, decalage, ongletReperes, ongletCible) {
+		const adresse = `${memeLibelle(ongletReperes, ongletCible) ? "" : `'${ongletReperes.replace(/'/g, "''")}'!`}$${lettreColonne(r.colonne)}$${r.ligne}`;
+		if (decalage === 0) return `=${adresse}`;
+		return `=${adresse}${decalage > 0 ? "+" : "-"}${Math.abs(decalage)}`;
+	}
+	/** Date calculée d'une demande (aaaa-mm-jj), ou null si elle n'est pas connue. */
+	function dateDemande(type, d, c) {
+		if (d.mode === "fixe") return enDate(d.valeur);
+		const r = (type === "demarche" ? c.reperesDemarche : c.reperes).find((x) => memeLibelle(x.libelle, d.repere));
+		return r?.date ? ajouterJours(r.date, d.decalage) : null;
+	}
+	function trouverNomOnglet(onglets, nom) {
+		return Object.keys(onglets).find((k) => normaliser(k) === normaliser(nom));
+	}
+	var unique = (liste) => {
+		const vus = /* @__PURE__ */ new Set();
+		return liste.filter((x) => {
+			const k = normaliser(x);
+			if (!k || vus.has(k)) return false;
+			vus.add(k);
+			return true;
+		});
+	};
+	/** Lit, dans les onglets du classeur principal, tout ce qu'il faut pour un ajout. */
+	function contexteAjout(principal) {
+		const grille = (nom) => {
+			const k = trouverNomOnglet(principal, nom);
+			return k ? principal[k] ?? [] : [];
+		};
+		const reperes = lireReperes(grille("Jalons"));
+		const tJalons = lireTableau(grille(SCHEMAS.jalons.onglet), SCHEMAS.jalons);
+		const tAFaire = lireTableau(grille(SCHEMAS.aFaire.onglet), SCHEMAS.aFaire);
+		const tPlanif = lireTableau(grille(SCHEMAS.planification.onglet), SCHEMAS.planification);
+		const tVigil = lireTableau(grille(SCHEMAS.vigilance.onglet), SCHEMAS.vigilance);
+		const reperesDemarche = [];
+		for (const l of tPlanif?.lignes ?? []) {
+			const libelle = enTexte(l.valeurs.repere ?? null);
+			if (!libelle || reperesDemarche.some((r) => memeLibelle(r.libelle, libelle))) continue;
+			let date = reperes.find((r) => memeLibelle(r.libelle, libelle))?.date ?? null;
+			if (!date) {
+				const d = enDate(l.valeurs.dateCible ?? null);
+				const dec = enNombre(l.valeurs.decalage ?? null);
+				if (d && dec !== null) date = ajouterJours(d, -Math.round(dec));
+			}
+			reperesDemarche.push({
+				libelle,
+				date
+			});
+		}
+		reperesDemarche.sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
+		if (reperesDemarche.length === 0) reperesDemarche.push(...reperes.map((r) => ({
+			libelle: r.libelle,
+			date: r.date
+		})));
+		const textes = (t, cle) => (t?.lignes ?? []).map((l) => enTexte(l.valeurs[cle] ?? null)).filter((x) => !!x);
+		return {
+			reperes,
+			reperesDemarche,
+			categories: unique(textes(tAFaire, "categorie")),
+			responsables: unique([
+				...textes(tJalons, "responsable"),
+				...textes(tPlanif, "responsable"),
+				...textes(tVigil, "qui")
+			]).sort((a, b) => a.localeCompare(b, "fr"))
+		};
+	}
+	var texteOptionnel = (v, max = LONGUEUR_TEXTE_MAX) => typeof v === "string" ? v.trim().slice(0, max) : "";
+	/** Vérifie et normalise une demande d'ajout. */
+	function validerAjout(brut, c) {
+		const d = brut ?? {};
+		if (d.type !== "jalon" && d.type !== "demarche" && d.type !== "vigilance") return {
+			ok: false,
+			erreur: "type_invalide"
+		};
+		const libelle = texteOptionnel(d.libelle, LONGUEUR_LIBELLE_MAX);
+		if (!libelle) return {
+			ok: false,
+			erreur: "libelle_manquant"
+		};
+		const statut = enStatut(d.statut ?? "À faire");
+		if (!statut) return {
+			ok: false,
+			erreur: "statut_invalide"
+		};
+		let date;
+		const dd = d.date;
+		if (dd?.mode === "repere") {
+			const decalage = enNombre(dd.decalage ?? null);
+			if (decalage === null || !Number.isInteger(decalage) || Math.abs(decalage) > DECALAGE_MAX) return {
+				ok: false,
+				erreur: "decalage_invalide"
+			};
+			const r = (d.type === "demarche" ? c.reperesDemarche : c.reperes).find((x) => memeLibelle(x.libelle, dd.repere));
+			if (!r) return {
+				ok: false,
+				erreur: "repere_introuvable"
+			};
+			date = {
+				mode: "repere",
+				repere: r.libelle,
+				decalage
+			};
+		} else if (dd?.mode === "fixe" && d.type !== "demarche") {
+			const v = enDate(dd.valeur ?? null);
+			if (!v) return {
+				ok: false,
+				erreur: "date_invalide"
+			};
+			date = {
+				mode: "fixe",
+				valeur: v
+			};
+		} else return {
+			ok: false,
+			erreur: "date_invalide"
+		};
+		const demande = {
+			type: d.type,
+			libelle,
+			date,
+			statut,
+			qui: texteOptionnel(d.qui, 100)
+		};
+		if (d.type === "demarche") {
+			const cat = c.categories.find((x) => memeLibelle(x, d.categorie));
+			if (!cat) return {
+				ok: false,
+				erreur: "categorie_inconnue"
+			};
+			demande.categorie = cat;
+			demande.avecQui = texteOptionnel(d.avecQui, 200);
+			demande.impact = texteOptionnel(d.impact);
+			demande.notes = texteOptionnel(d.notes);
+		}
+		demande.commentFaire = texteOptionnel(d.commentFaire);
+		if (d.type === "jalon") demande.regle = texteOptionnel(d.regle, 500);
+		if (d.type === "vigilance") {
+			demande.risque = texteOptionnel(d.risque);
+			demande.parade = texteOptionnel(d.parade);
+		}
+		return {
+			ok: true,
+			demande
+		};
+	}
+	/** Tableau principal de chaque type. */
+	var TABLEAU_AJOUT = {
+		jalon: "jalons",
+		demarche: "aFaire",
+		vigilance: "vigilance"
+	};
+	/** Colonne de date du tableau principal (remplacée par la date de la demande). */
+	var COLONNE_DATE = {
+		jalon: "date",
+		demarche: "dateCible",
+		vigilance: "echeance"
+	};
+	/** Prochain numéro libre : plus grand N° numérique des tableaux + 1. */
+	function prochainNumero(tableaux) {
+		let max = 0;
+		for (const t of tableaux) for (const l of t?.lignes ?? []) {
+			const n = enNombre(l.valeurs.n ?? null);
+			if (n !== null && n > max) max = n;
+		}
+		return Math.floor(max) + 1;
+	}
+	/**
+	* Où insérer. Renvoie la ligne (base 1) après laquelle insérer, ou, si l'élément
+	* doit passer en tête du tableau, `{ avant: première ligne }`.
+	* Jalon et vigilance : après la dernière ligne datée au plus tard à la même date.
+	* Démarche : après la dernière ligne de sa catégorie.
+	*/
+	function positionInsertion(t, demande, date) {
+		const premiere = t.lignes[0];
+		if (!premiere) return null;
+		if (demande.type === "demarche") {
+			const dansCategorie = t.lignes.filter((l) => memeLibelle(l.valeurs.categorie, demande.categorie));
+			const derniere = dansCategorie[dansCategorie.length - 1];
+			return derniere ? { apres: derniere.ligne } : null;
+		}
+		const colonne = COLONNE_DATE[demande.type];
+		if (!date) return { apres: t.lignes[t.lignes.length - 1].ligne };
+		let apres = null;
+		for (const l of t.lignes) {
+			const d = enDate(l.valeurs[colonne] ?? null);
+			if (d !== null && d <= date) apres = l.ligne;
+		}
+		return apres !== null ? { apres } : { avant: premiere.ligne };
+	}
+	/** Ligne de Planification après laquelle insérer : celle de la démarche qui précède, sinon la dernière. */
+	function positionPlanification(tAFaire, tPlanif, pos) {
+		const precedente = "apres" in pos ? tAFaire.lignes.find((l) => l.ligne === pos.apres) : void 0;
+		const nPrec = precedente ? enNumero(precedente.valeurs.n) : null;
+		const lPrec = nPrec ? tPlanif.lignes.find((l) => enNumero(l.valeurs.n) === nPrec) : void 0;
+		const derniere = tPlanif.lignes[tPlanif.lignes.length - 1];
+		return lPrec?.ligne ?? derniere?.ligne ?? tPlanif.ligneEnTetes;
+	}
+	/** Valeurs à écrire, par clé de colonne, pour le tableau principal et pour « Planification ». */
+	function valeursAjout(demande, numero, date) {
+		const vide = (s) => s ? s : null;
+		if (demande.type === "jalon") return { principal: {
+			n: numero,
+			date,
+			libelle: demande.libelle,
+			responsable: vide(demande.qui),
+			statut: demande.statut,
+			commentFaire: vide(demande.commentFaire),
+			regle: vide(demande.regle)
+		} };
+		if (demande.type === "vigilance") return { principal: {
+			n: numero,
+			echeance: date,
+			libelle: demande.libelle,
+			statut: demande.statut,
+			risque: vide(demande.risque),
+			parade: vide(demande.parade),
+			qui: vide(demande.qui)
+		} };
+		const repere = demande.date.mode === "repere" ? demande.date : null;
+		return {
+			principal: {
+				n: numero,
+				categorie: demande.categorie ?? null,
+				libelle: demande.libelle,
+				statut: demande.statut,
+				dateCible: date,
+				faitLe: null,
+				notes: vide(demande.notes)
+			},
+			planification: {
+				n: numero,
+				dateCible: date,
+				libelle: demande.libelle,
+				responsable: vide(demande.qui),
+				statut: demande.statut,
+				avecQui: vide(demande.avecQui),
+				commentFaire: vide(demande.commentFaire),
+				impact: vide(demande.impact),
+				repere: repere ? repere.repere : null,
+				decalage: repere ? repere.decalage : null
+			}
+		};
+	}
+	/** Insère une ligne dans une grille (copie), avec les valeurs aux colonnes du tableau. */
+	function insererDansGrille(grille, t, position, valeurs) {
+		const largeur = Math.max(t.enTetes.length, ...Object.values(t.colonnes).map((k) => k + 1));
+		const ligne = Array.from({ length: largeur }, () => null);
+		for (const [cle, v] of Object.entries(valeurs)) {
+			const k = t.colonnes[cle];
+			if (k !== void 0) ligne[k] = v;
+		}
+		const copie = grille.map((l) => [...l]);
+		copie.splice(position - 1, 0, ligne);
+		return copie;
+	}
+	/**
+	* Applique un ajout à une réponse « lire » (affichage immédiat, démonstration).
+	* Renvoie null si l'ajout est impossible (tableau, repère ou catégorie introuvable).
+	*/
+	function appliquerAjout(reponse, demande) {
+		const principal = { ...reponse.principal };
+		const date = dateDemande(demande.type, demande.date, contexteAjout(principal));
+		if (!date && demande.type !== "demarche") return null;
+		const schema = SCHEMAS[TABLEAU_AJOUT[demande.type]];
+		const nom = trouverNomOnglet(principal, schema.onglet);
+		if (!nom) return null;
+		const t = lireTableau(principal[nom] ?? [], schema);
+		if (!t) return null;
+		const nomPlanif = trouverNomOnglet(principal, SCHEMAS.planification.onglet);
+		const tPlanif = nomPlanif ? lireTableau(principal[nomPlanif] ?? [], SCHEMAS.planification) : null;
+		const numero = prochainNumero(demande.type === "demarche" ? [t, tPlanif] : [t]);
+		const pos = positionInsertion(t, demande, date);
+		if (!pos) return null;
+		const valeurs = valeursAjout(demande, numero, date);
+		const ligneInsertion = "apres" in pos ? pos.apres + 1 : pos.avant;
+		principal[nom] = insererDansGrille(principal[nom] ?? [], t, ligneInsertion, valeurs.principal);
+		if (valeurs.planification && nomPlanif && tPlanif) {
+			const apres = positionPlanification(t, tPlanif, pos);
+			principal[nomPlanif] = insererDansGrille(principal[nomPlanif] ?? [], tPlanif, apres + 1, valeurs.planification);
+		}
+		return {
+			...reponse,
+			principal
+		};
+	}
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
+	exports.COLONNE_DATE = COLONNE_DATE;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
@@ -1216,8 +1540,11 @@ var Noyau = (function(exports) {
 	exports.SOUS_BLOC_REVENUS = SOUS_BLOC_REVENUS;
 	exports.STATUTS = STATUTS;
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
+	exports.TABLEAU_AJOUT = TABLEAU_AJOUT;
+	exports.TITRE_DATES_CLES = TITRE_DATES_CLES;
 	exports.ajouterJours = ajouterJours;
 	exports.analyserSynthese = analyserSynthese;
+	exports.appliquerAjout = appliquerAjout;
 	exports.appliquerEcritures = appliquerEcritures;
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
@@ -1226,6 +1553,8 @@ var Noyau = (function(exports) {
 	exports.commencePar = commencePar;
 	exports.comparerEcheances = comparerEcheances;
 	exports.construireModele = construireModele;
+	exports.contexteAjout = contexteAjout;
+	exports.dateDemande = dateDemande;
 	exports.depuisDemarche = depuisDemarche;
 	exports.depuisJalon = depuisJalon;
 	exports.depuisJour = depuisJour;
@@ -1249,10 +1578,13 @@ var Noyau = (function(exports) {
 	exports.estVide = estVide;
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
+	exports.formuleRepere = formuleRepere;
 	exports.groupeRappel = groupeRappel;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
+	exports.lettreColonne = lettreColonne;
 	exports.lireBlocLibelleValeur = lireBlocLibelleValeur;
+	exports.lireReperes = lireReperes;
 	exports.lireTableau = lireTableau;
 	exports.lireTableauNomme = lireTableauNomme;
 	exports.memeLibelle = memeLibelle;
@@ -1260,6 +1592,9 @@ var Noyau = (function(exports) {
 	exports.nomFerie = nomFerie;
 	exports.normaliser = normaliser;
 	exports.paques = paques;
+	exports.positionInsertion = positionInsertion;
+	exports.positionPlanification = positionPlanification;
+	exports.prochainNumero = prochainNumero;
 	exports.prochaineEtape = prochaineEtape;
 	exports.raisonNonOuvre = raisonNonOuvre;
 	exports.rappelsDuJour = rappelsDuJour;
@@ -1267,6 +1602,8 @@ var Noyau = (function(exports) {
 	exports.trouverLigne = trouverLigne;
 	exports.trouverLigneEnTetes = trouverLigneEnTetes;
 	exports.trouverOnglet = trouverOnglet;
+	exports.valeursAjout = valeursAjout;
+	exports.validerAjout = validerAjout;
 	exports.validerEcriture = validerEcriture;
 	exports.versJour = versJour;
 	return exports;

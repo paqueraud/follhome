@@ -1,5 +1,6 @@
 // Points de vigilance : classés par échéance, avec le risque, la parade et le statut.
 import { useState } from 'react';
+import { BoutonAjouter } from '../composants/BoutonAjouter.tsx';
 import { Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { NoteJourOuvre, TexteEcheance } from '../composants/Echeance.tsx';
 import { PastilleStatut, SelecteurStatut } from '../composants/Statut.tsx';
@@ -79,6 +80,7 @@ export default function Vigilance() {
           </li>
         ))}
       </ul>
+      <BoutonAjouter type="vigilance" />
     </div>
   );
 }

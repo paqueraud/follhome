@@ -1,6 +1,7 @@
 // À faire : démarches regroupées par catégorie, cochables, avec la fiche issue de « Planification ».
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { BoutonAjouter } from '../composants/BoutonAjouter.tsx';
 import { BarreProgression, Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { NoteJourOuvre, TexteEcheance } from '../composants/Echeance.tsx';
 import { IconeChevron } from '../composants/Icones.tsx';
@@ -98,6 +99,7 @@ export function ListeAFaire() {
           );
         })}
       </div>
+      <BoutonAjouter type="demarche" />
     </div>
   );
 }

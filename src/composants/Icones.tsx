@@ -117,3 +117,16 @@ export const IconePoint = (p: Props) => (
     <circle cx="12" cy="12" r="4" fill="currentColor" />
   </Base>
 );
+export const IconeFrise = (p: Props) => (
+  <Base {...p}>
+    <path d="M6 3v18" />
+    <circle cx="6" cy="6" r="2" fill="currentColor" />
+    <circle cx="6" cy="13" r="2" />
+    <path d="M11 6h9M11 13h7M11 19h5" />
+  </Base>
+);
+export const IconeAjout = (p: Props) => (
+  <Base {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Base>
+);
