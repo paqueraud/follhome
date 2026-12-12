@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dev-dist/
+coverage/
+.env*
+.clasp.json
+*.local.*
+PROMPT*.md
+prive/
+*.log
+.DS_Store
+Thumbs.db

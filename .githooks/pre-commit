@@ -1,0 +1,3 @@
+#!/bin/sh
+# Garde-fou de confidentialité : bloque le commit si un secret ou une donnée réelle est détecté.
+exec node scripts/verifier-confidentialite.mjs
