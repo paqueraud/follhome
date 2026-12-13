@@ -6,16 +6,20 @@
  *   GET  ?action=lire&jeton=…[&revenus=1]   → grilles des onglets utiles, filtrées
  *   GET  ?action=diagnostic&jeton=…          → onglets trouvés, en-têtes repérés, colonnes manquantes
  *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur} → écrit un champ autorisé
+ *   Photos et maquettes 3D (version 1.4.0, contrat dans src/noyau/medias.ts) :
+ *   GET  ?action=medias | vignette&id=… | morceau&id=…&debut=…&fin=…
+ *   POST {action:"televerserDebut" | "televerserMorceau" | "corbeille", …}
  *
  * Tout ce qui est privé est dans les propriétés du script (Paramètres du projet →
  * Propriétés du script), jamais dans ce fichier : JETON, ID_PRINCIPAL, ID_TRAVAUX,
- * DESTINATAIRES, URL_APPLICATION, BLOQUER_REVENUS, AGENDA_ID.
+ * DESTINATAIRES, URL_APPLICATION, BLOQUER_REVENUS, AGENDA_ID. Les identifiants des
+ * dossiers de médias (DOSSIER_MEDIAS_…) y sont mémorisés automatiquement.
  *
  * La logique de lecture (repérage des tableaux, filtres de confidentialité, urgences)
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.3.1';
+var VERSION_SCRIPT = '1.4.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -29,6 +33,9 @@ function doGet(e) {
     verifierJeton_(p.jeton);
     if (p.action === 'lire') return lire_(p.revenus === '1');
     if (p.action === 'diagnostic') return diagnostic_();
+    if (p.action === 'medias') return medias_();
+    if (p.action === 'vignette') return vignette_(p.id);
+    if (p.action === 'morceau') return morceau_(p);
     throw erreur_('action_inconnue');
   });
 }
@@ -45,6 +52,9 @@ function doPost(e) {
     if (corps.action === 'ecrire') return ecrire_(corps);
     if (corps.action === 'ajouter') return ajouter_(corps);
     if (corps.action === 'saisir') return saisir_(corps);
+    if (corps.action === 'televerserDebut') return televerserDebut_(corps);
+    if (corps.action === 'televerserMorceau') return televerserMorceau_(corps);
+    if (corps.action === 'corbeille') return corbeille_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -615,6 +625,417 @@ function saisir_(corps) {
 }
 
 // ---------------------------------------------------------------------------
+// Photos et maquettes 3D (Google Drive)
+// ---------------------------------------------------------------------------
+// Rangement : <dossier parent du classeur principal>/follhome/medias/<catégorie>
+// (voir src/noyau/medias.ts). Les identifiants des trois dossiers sont mémorisés dans
+// les propriétés du script (DOSSIER_MEDIAS_PHOTOS_AVANT, DOSSIER_MEDIAS_PHOTOS_TRAVAUX,
+// DOSSIER_MEDIAS_3D). Les fichiers ne sont jamais partagés par lien : le script les lit
+// par l'API REST de Drive v3 avec le jeton OAuth du propriétaire. Ce jeton OAuth et les
+// adresses de session de téléversement ne sortent jamais du script.
+
+var API_DRIVE = 'https://www.googleapis.com/drive/v3/';
+var API_TELEVERSEMENT = 'https://www.googleapis.com/upload/drive/v3/files';
+var CHAMPS_MEDIA = 'id,name,mimeType,size,modifiedTime,imageMediaMetadata(width,height)';
+var DUREE_SESSION_S = 21600; // 6 h, durée maximale de CacheService
+var DUREE_VIGNETTE_S = 21600;
+var TAILLE_MAX_VALEUR_CACHE = 95000; // une valeur de cache est limitée à 100 Ko
+var MULTIPLE_TELEVERSEMENT = 256 * 1024; // Drive exige des morceaux multiples de 256 Kio (sauf le dernier)
+var MOTIF_ID_DRIVE = /^[A-Za-z0-9_-]{10,200}$/;
+var MOTIF_TELEVERSEMENT = /^[A-Za-z0-9-]{16,64}$/;
+
+/** Clé de propriété du dossier d'une catégorie : « 3d » → DOSSIER_MEDIAS_3D. */
+function cleDossier_(categorieId) {
+  return (
+    'DOSSIER_MEDIAS_' +
+    String(categorieId)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '_')
+  );
+}
+
+/** Ouvre un dossier mémorisé ; null s'il n'existe plus, est à la corbeille ou n'est plus accessible. */
+function ouvrirDossier_(id) {
+  if (!id) return null;
+  try {
+    var dossier = DriveApp.getFolderById(id);
+    return dossier.isTrashed() ? null : dossier;
+  } catch (x) {
+    return null;
+  }
+}
+
+/** Sous-dossier `nom` de `parent` (hors corbeille), créé s'il n'existe pas. */
+function sousDossier_(parent, nom) {
+  var it = parent.getFoldersByName(nom);
+  while (it.hasNext()) {
+    var d = it.next();
+    if (!d.isTrashed()) return d;
+  }
+  return parent.createFolder(nom);
+}
+
+/** Dossier qui contient le classeur principal (à défaut, la racine du Drive). */
+function dossierClasseurs_() {
+  var id = propriete_('ID_PRINCIPAL');
+  if (!id) {
+    var actif = SpreadsheetApp.getActiveSpreadsheet();
+    if (!actif) throw erreur_('id_principal_manquant');
+    id = actif.getId();
+  }
+  var parents = DriveApp.getFileById(id).getParents();
+  return parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+}
+
+/** Dossiers mémorisés, ouverts sans rien créer : { <catégorie>: dossier ou null }. */
+function dossiersExistants_() {
+  var r = {};
+  Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+    r[c.id] = ouvrirDossier_(propriete_(cleDossier_(c.id)));
+  });
+  return r;
+}
+
+/**
+ * Identifiants des trois dossiers de médias, vérifiés, créés ou retrouvés au besoin.
+ * La création se fait sous verrou, pour que deux appels simultanés ne créent pas de doublons.
+ */
+function dossiersMedias_() {
+  var ids = {};
+  var manquant = false;
+  var existants = dossiersExistants_();
+  Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+    if (existants[c.id]) ids[c.id] = existants[c.id].getId();
+    else manquant = true;
+  });
+  if (!manquant) return ids;
+
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var medias = null;
+    Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+      // Relu sous verrou : une autre exécution a pu créer le dossier entre-temps.
+      var d = ouvrirDossier_(propriete_(cleDossier_(c.id)));
+      if (!d) {
+        if (!medias) {
+          medias = sousDossier_(
+            sousDossier_(dossierClasseurs_(), Noyau.DOSSIER_APPLICATION),
+            Noyau.DOSSIER_MEDIAS,
+          );
+        }
+        d = sousDossier_(medias, c.dossier);
+        props.setProperty(cleDossier_(c.id), d.getId());
+      }
+      ids[c.id] = d.getId();
+    });
+    return ids;
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Identifiants mémorisés, sans ouvrir les dossiers (appels fréquents : vignettes, morceaux). */
+function idsDossiersMemorises_() {
+  var ids = {};
+  var complet = true;
+  Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+    ids[c.id] = propriete_(cleDossier_(c.id));
+    if (!ids[c.id]) complet = false;
+  });
+  return complet ? ids : dossiersMedias_();
+}
+
+/** Appel à Drive avec le jeton OAuth du propriétaire. Une erreur réseau ne laisse rien fuiter de l'adresse. */
+function drive_(methode, url, options) {
+  var o = options || {};
+  var entetes = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() };
+  Object.keys(o.entetes || {}).forEach(function (k) {
+    entetes[k] = o.entetes[k];
+  });
+  var parametres = {
+    method: methode,
+    headers: entetes,
+    muteHttpExceptions: true,
+    followRedirects: o.suivre !== false,
+  };
+  if (o.corps !== undefined) {
+    parametres.payload = o.corps;
+    parametres.contentType = o.type || 'application/json; charset=UTF-8';
+  }
+  try {
+    return UrlFetchApp.fetch(url, parametres);
+  } catch (x) {
+    throw erreur_(o.erreur || 'drive_injoignable');
+  }
+}
+
+function controlerReponse_(r) {
+  var code = r.getResponseCode();
+  if (code >= 200 && code < 300) return;
+  if (code === 404) throw erreur_('fichier_introuvable');
+  if (code === 401 || code === 403) throw erreur_('drive_refuse');
+  throw erreur_('drive_erreur');
+}
+
+/** En-tête de réponse, sans tenir compte de la casse du nom. */
+function entete_(r, nom) {
+  var entetes = r.getHeaders() || {};
+  var cle = Object.keys(entetes).filter(function (k) {
+    return k.toLowerCase() === nom;
+  })[0];
+  if (cle === undefined) return '';
+  var v = entetes[cle];
+  return String(Array.isArray(v) ? v[0] : v);
+}
+
+/** Le fichier a-t-il une extension acceptée par la catégorie ? */
+function estAccepte_(categorie, nom) {
+  return typeof nom === 'string' && categorie.extensions.indexOf(Noyau.extension(nom)) >= 0;
+}
+
+/** Fichiers non supprimés d'un dossier, toutes pages réunies. */
+function listerDossier_(dossierId) {
+  var fichiers = [];
+  var page = '';
+  var q = encodeURIComponent("'" + dossierId + "' in parents and trashed=false");
+  var champs = encodeURIComponent('nextPageToken,files(' + CHAMPS_MEDIA + ')');
+  do {
+    var url =
+      API_DRIVE +
+      'files?q=' +
+      q +
+      '&fields=' +
+      champs +
+      '&orderBy=name&pageSize=1000' +
+      (page ? '&pageToken=' + encodeURIComponent(page) : '');
+    var r = drive_('get', url);
+    controlerReponse_(r);
+    var corps = JSON.parse(r.getContentText());
+    fichiers = fichiers.concat(corps.files || []);
+    page = corps.nextPageToken || '';
+  } while (page);
+  return fichiers;
+}
+
+/** Fichier Drive → Media de l'application. */
+function versMedia_(f) {
+  var m = {
+    id: f.id,
+    nom: f.name,
+    mime: f.mimeType,
+    taille: Number(f.size || 0),
+    modifieLe: f.modifiedTime,
+  };
+  var meta = f.imageMediaMetadata;
+  if (meta && meta.width) m.largeur = Number(meta.width);
+  if (meta && meta.height) m.hauteur = Number(meta.height);
+  return m;
+}
+
+function medias_() {
+  var ids = dossiersMedias_();
+  return {
+    ok: true,
+    categories: Noyau.CATEGORIES_MEDIAS.map(function (c) {
+      return {
+        id: c.id,
+        fichiers: listerDossier_(ids[c.id])
+          .filter(function (f) {
+            return estAccepte_(c, f.name);
+          })
+          .map(versMedia_),
+      };
+    }),
+  };
+}
+
+/**
+ * Métadonnées d'un fichier, seulement s'il est rangé dans un des dossiers de médias
+ * avec une extension acceptée. Tout autre identifiant est refusé (fichier_interdit).
+ */
+function fichierAutorise_(id, champsEnPlus) {
+  if (typeof id !== 'string' || !MOTIF_ID_DRIVE.test(id)) throw erreur_('fichier_interdit');
+  var ids = idsDossiersMemorises_();
+  var champs =
+    'id,name,mimeType,size,modifiedTime,parents,trashed' + (champsEnPlus ? ',' + champsEnPlus : '');
+  var r = drive_('get', API_DRIVE + 'files/' + id + '?fields=' + encodeURIComponent(champs));
+  controlerReponse_(r);
+  var f = JSON.parse(r.getContentText());
+  if (f.trashed) throw erreur_('fichier_introuvable');
+  var parents = f.parents || [];
+  var categorie = Noyau.CATEGORIES_MEDIAS.filter(function (c) {
+    return parents.indexOf(ids[c.id]) >= 0;
+  })[0];
+  if (!categorie || !estAccepte_(categorie, f.name)) throw erreur_('fichier_interdit');
+  return f;
+}
+
+/** Vignette d'environ 480 px, en base64, mise en cache (clé : identifiant + date de modification). */
+function vignette_(id) {
+  var f = fichierAutorise_(id, 'thumbnailLink');
+  var cle = 'vignette:' + f.id + ':' + f.modifiedTime;
+  var cache = CacheService.getScriptCache();
+  var enCache = cache.get(cle);
+  if (enCache) {
+    var i = enCache.indexOf('|');
+    return { ok: true, mime: enCache.slice(0, i), donnees: enCache.slice(i + 1) };
+  }
+  if (!f.thumbnailLink) throw erreur_('pas_de_vignette'); // GLB, ou vignette pas encore calculée
+  var lien = String(f.thumbnailLink).replace(/=s\d+(-[A-Za-z0-9-]*)?$/, '=s480');
+  var r = drive_('get', lien, { erreur: 'pas_de_vignette' });
+  if (r.getResponseCode() !== 200) throw erreur_('pas_de_vignette');
+  var blob = r.getBlob();
+  var mime = String(blob.getContentType() || 'image/jpeg').split(';')[0];
+  if (mime.indexOf('image/') !== 0) throw erreur_('pas_de_vignette');
+  var donnees = Utilities.base64Encode(blob.getBytes());
+  var valeur = mime + '|' + donnees;
+  if (valeur.length < TAILLE_MAX_VALEUR_CACHE) {
+    try {
+      cache.put(cle, valeur, DUREE_VIGNETTE_S);
+    } catch (x) {
+      // cache plein : on s'en passe
+    }
+  }
+  return { ok: true, mime: mime, donnees: donnees };
+}
+
+/** Morceau [debut, fin[ d'un fichier (fin ramenée à la taille du fichier). */
+function morceau_(p) {
+  var bornes = Noyau.validerMorceau(p.debut, p.fin);
+  if (!bornes) throw erreur_('morceau_invalide');
+  var f = fichierAutorise_(p.id);
+  var taille = Number(f.size);
+  if (!(taille > 0) || bornes.debut >= taille) throw erreur_('morceau_invalide');
+  var fin = Math.min(bornes.fin, taille);
+  var r = drive_('get', API_DRIVE + 'files/' + f.id + '?alt=media', {
+    entetes: { Range: 'bytes=' + bornes.debut + '-' + (fin - 1) },
+  });
+  var code = r.getResponseCode();
+  var octets;
+  if (code === 206) octets = r.getContent();
+  else if (code === 200)
+    octets = r.getContent().slice(bornes.debut, fin); // plage ignorée par Drive
+  else {
+    controlerReponse_(r);
+    throw erreur_('drive_erreur');
+  }
+  if (octets.length !== fin - bornes.debut) throw erreur_('drive_erreur');
+  return { ok: true, donnees: Utilities.base64Encode(octets), taille: taille };
+}
+
+function cleTeleversement_(t) {
+  return 'televersement:' + t;
+}
+
+/** Ouvre une session de téléversement « resumable » ; l'adresse de session reste dans le cache du script. */
+function televerserDebut_(corps) {
+  var v = Noyau.validerFichier(
+    corps.categorie,
+    corps.nom,
+    corps.taille,
+    typeof corps.mime === 'string' ? corps.mime : '',
+  );
+  if (!v.ok) throw erreur_(v.erreur);
+  var ids = dossiersMedias_();
+  var r = drive_(
+    'post',
+    API_TELEVERSEMENT +
+      '?uploadType=resumable&fields=' +
+      encodeURIComponent('id,name,mimeType,size,modifiedTime'),
+    {
+      corps: JSON.stringify({ name: v.nom, parents: [ids[corps.categorie]], mimeType: v.mime }),
+      entetes: { 'X-Upload-Content-Type': v.mime, 'X-Upload-Content-Length': String(corps.taille) },
+      erreur: 'televersement_echoue',
+    },
+  );
+  if (r.getResponseCode() !== 200) throw erreur_('televersement_echoue');
+  var session = entete_(r, 'location');
+  if (session.indexOf('https://www.googleapis.com/') !== 0) throw erreur_('televersement_echoue');
+  var televersement = Utilities.getUuid();
+  CacheService.getScriptCache().put(
+    cleTeleversement_(televersement),
+    JSON.stringify({ session: session, taille: corps.taille, categorie: corps.categorie }),
+    DUREE_SESSION_S,
+  );
+  return { ok: true, televersement: televersement };
+}
+
+/** Envoie un morceau (base64) à la session ; renvoie l'octet suivant attendu, ou le fichier créé. */
+function televerserMorceau_(corps) {
+  var t = corps.televersement;
+  if (typeof t !== 'string' || !MOTIF_TELEVERSEMENT.test(t)) throw erreur_('televersement_inconnu');
+  var cache = CacheService.getScriptCache();
+  var brut = cache.get(cleTeleversement_(t));
+  if (!brut) throw erreur_('televersement_inconnu');
+  var s = JSON.parse(brut);
+
+  var debut = corps.debut;
+  if (typeof debut !== 'number' || Math.floor(debut) !== debut || debut < 0 || debut >= s.taille) {
+    throw erreur_('morceau_invalide');
+  }
+  if (typeof corps.donnees !== 'string' || !corps.donnees) throw erreur_('morceau_invalide');
+  var octets;
+  try {
+    octets = Utilities.base64Decode(corps.donnees);
+  } catch (x) {
+    throw erreur_('morceau_invalide');
+  }
+  var n = octets.length;
+  if (n === 0 || n > Noyau.TAILLE_MORCEAU || debut + n > s.taille) throw erreur_('morceau_invalide');
+  if (debut + n < s.taille && n % MULTIPLE_TELEVERSEMENT !== 0) throw erreur_('morceau_invalide');
+
+  var r = drive_('put', s.session, {
+    corps: octets,
+    type: 'application/octet-stream',
+    entetes: { 'Content-Range': 'bytes ' + debut + '-' + (debut + n - 1) + '/' + s.taille },
+    suivre: false, // 308 signifie « reprendre », pas une redirection
+    erreur: 'televersement_echoue',
+  });
+  var code = r.getResponseCode();
+  if (code === 308) {
+    var plage = /bytes=0-(\d+)/.exec(entete_(r, 'range'));
+    return { ok: true, recu: plage ? Number(plage[1]) + 1 : 0 };
+  }
+  if (code === 200 || code === 201) {
+    cache.remove(cleTeleversement_(t));
+    return { ok: true, termine: true, media: versMedia_(JSON.parse(r.getContentText())) };
+  }
+  if (code === 404 || code === 410) cache.remove(cleTeleversement_(t)); // session expirée
+  throw erreur_('televersement_echoue');
+}
+
+/** Met un fichier à la corbeille de Drive (récupérable 30 jours). */
+function corbeille_(corps) {
+  var f = fichierAutorise_(corps.id);
+  var r = drive_('patch', API_DRIVE + 'files/' + f.id + '?fields=id,trashed', {
+    corps: JSON.stringify({ trashed: true }),
+  });
+  controlerReponse_(r);
+  return { ok: true };
+}
+
+/** Rubrique « medias » du diagnostic : dossiers trouvés et nombre de fichiers, sans identifiant. */
+function diagnosticMedias_() {
+  var r = { dossiers: {}, fichiers: {} };
+  try {
+    var existants = dossiersExistants_();
+    Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+      r.dossiers[c.id] = !!existants[c.id];
+      r.fichiers[c.id] = existants[c.id]
+        ? listerDossier_(existants[c.id].getId()).filter(function (f) {
+            return estAccepte_(c, f.name);
+          }).length
+        : 0;
+    });
+  } catch (x) {
+    r.erreur = x && x.code ? x.code : String((x && x.message) || x).slice(0, 200);
+  }
+  return r;
+}
+
+// ---------------------------------------------------------------------------
 // Diagnostic (aucune donnée métier)
 // ---------------------------------------------------------------------------
 
@@ -635,6 +1056,7 @@ function diagnostic_() {
     classeurs: {},
     tableaux: [],
     synthese: null,
+    medias: diagnosticMedias_(),
   };
 
   var grilles = {};
@@ -750,6 +1172,27 @@ function testerLecture() {
               })
               .join(', ')
           : ''),
+    );
+  });
+}
+
+/**
+ * Crée (ou retrouve) les dossiers des photos et maquettes 3D et vérifie l'accès à Drive.
+ * À lancer une fois depuis l'éditeur après la mise à jour 1.4.0 : Google demande alors
+ * les nouvelles autorisations (Drive, appels externes). Seuls les noms sont journalisés.
+ */
+function initialiserMedias() {
+  var ids = dossiersMedias_();
+  Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
+    var n = listerDossier_(ids[c.id]).filter(function (f) {
+      return estAccepte_(c, f.name);
+    }).length;
+    Logger.log(
+      'Dossier prêt : ' +
+        [Noyau.DOSSIER_APPLICATION, Noyau.DOSSIER_MEDIAS, c.dossier].join('/') +
+        ' (' +
+        n +
+        ' fichier(s) reconnu(s)).',
     );
   });
 }

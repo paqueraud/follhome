@@ -1,6 +1,7 @@
 // Teste apps-script/Code.gs + Noyau.gs en Node, avec de faux services Google.
 // Les classeurs simulés viennent du jeu de démonstration (dates converties en objets Date,
 // comme le renvoie getValues()).
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -108,6 +109,249 @@ function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) 
   return { getSpreadsheetTimeZone: () => 'Europe/Paris', getSheets: () => feuilles, valeurs, formules: f };
 }
 
+// ---------------------------------------------------------------------------
+// Faux Google Drive : DriveApp et API REST v3 (par UrlFetchApp), sur un même stockage.
+// ---------------------------------------------------------------------------
+
+const OAUTH = 'ya29.jeton-oauth-secret-de-test';
+const SESSION =
+  'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=SESSION-SECRETE-';
+const DOSSIER = 'application/vnd.google-apps.folder';
+
+interface ElementDrive {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents: string[];
+  trashed: boolean;
+  modifiedTime: string;
+  dossier: boolean;
+  contenu: Uint8Array;
+  vignette: boolean;
+  largeur?: number;
+  hauteur?: number;
+}
+
+type Entetes = Record<string, string>;
+interface OptionsFetch {
+  method?: string;
+  headers?: Entetes;
+  payload?: string | number[];
+  contentType?: string;
+  muteHttpExceptions?: boolean;
+  followRedirects?: boolean;
+}
+
+/** Octets signés, comme les tableaux d'octets Java renvoyés par Apps Script. */
+const signes = (o: Uint8Array) => Array.from(o, (b) => (b > 127 ? b - 256 : b));
+const nonSignes = (o: ArrayLike<number>) => Uint8Array.from(Array.from(o, (b) => b & 255));
+
+/** Contenu déterministe de `taille` octets. */
+function contenu(taille: number, graine = 7): Uint8Array {
+  const o = new Uint8Array(taille);
+  for (let i = 0; i < taille; i++) o[i] = (i * 31 + graine) & 255;
+  return o;
+}
+
+function fauxDrive() {
+  const elements = new Map<string, ElementDrive>();
+  let compteur = 0;
+  let creations = 0;
+  const appels: { url: string; options: OptionsFetch }[] = [];
+  const sessions = new Map<
+    string,
+    {
+      meta: { name: string; parents: string[]; mimeType: string };
+      taille: number;
+      recu: Uint8Array[];
+      n: number;
+    }
+  >();
+
+  const ajouter = (e: Partial<ElementDrive> & { name: string; parents: string[] }) => {
+    const id = e.id ?? `drv${String(++compteur).padStart(10, '0')}`;
+    elements.set(id, {
+      mimeType: 'application/octet-stream',
+      trashed: false,
+      modifiedTime: '2027-01-10T09:00:00.000Z',
+      dossier: false,
+      contenu: new Uint8Array(0),
+      vignette: false,
+      ...e,
+      id,
+    });
+    return id;
+  };
+  const racine = ajouter({ name: 'Mon Drive', parents: [], dossier: true, mimeType: DOSSIER });
+  const dossierClasseurs = ajouter({ name: 'Maison', parents: [racine], dossier: true, mimeType: DOSSIER });
+  ajouter({
+    id: 'id-principal',
+    name: 'Classeur principal',
+    parents: [dossierClasseurs],
+    mimeType: 'application/vnd.google-apps.spreadsheet',
+  });
+
+  const iterateur = <T>(liste: T[]) => {
+    let i = 0;
+    return { hasNext: () => i < liste.length, next: () => liste[i++]! };
+  };
+  const enfants = (id: string) => [...elements.values()].filter((x) => x.parents.includes(id));
+  const dossier = (id: string): unknown => {
+    const e = elements.get(id)!;
+    return {
+      getId: () => id,
+      getName: () => e.name,
+      isTrashed: () => e.trashed,
+      getFoldersByName: (nom: string) =>
+        iterateur(
+          enfants(id)
+            .filter((x) => x.dossier && x.name === nom)
+            .map((x) => dossier(x.id)),
+        ),
+      createFolder: (nom: string) => {
+        creations++;
+        return dossier(ajouter({ name: nom, parents: [id], dossier: true, mimeType: DOSSIER }));
+      },
+    };
+  };
+  const DriveApp = {
+    getFileById: (id: string) => {
+      const e = elements.get(id);
+      if (!e) throw new Error('Fichier introuvable');
+      return { getId: () => id, getParents: () => iterateur(e.parents.map(dossier)) };
+    },
+    getFolderById: (id: string) => {
+      const e = elements.get(id);
+      if (!e || !e.dossier) throw new Error('Dossier introuvable');
+      return dossier(id);
+    },
+    getRootFolder: () => dossier(racine),
+  };
+
+  const reponse = (code: number, corps: string | Uint8Array = '', entetes: Entetes = {}) => {
+    const octets = typeof corps === 'string' ? new TextEncoder().encode(corps) : corps;
+    return {
+      getResponseCode: () => code,
+      getContentText: () => new TextDecoder().decode(octets),
+      getContent: () => signes(octets),
+      getHeaders: () => entetes,
+      getBlob: () => ({
+        getBytes: () => signes(octets),
+        getContentType: () => entetes['Content-Type'] ?? 'application/octet-stream',
+      }),
+    };
+  };
+  const meta = (e: ElementDrive) => ({
+    id: e.id,
+    name: e.name,
+    mimeType: e.mimeType,
+    ...(e.dossier ? {} : { size: String(e.contenu.length) }),
+    modifiedTime: e.modifiedTime,
+    parents: e.parents,
+    trashed: e.trashed,
+    ...(e.largeur ? { imageMediaMetadata: { width: e.largeur, height: e.hauteur } } : {}),
+    ...(e.vignette
+      ? { thumbnailLink: `https://lh3.googleusercontent.com/drive-storage/vignette-${e.id}=s220` }
+      : {}),
+  });
+
+  const UrlFetchApp = {
+    fetch: (url: string, options: OptionsFetch = {}) => {
+      appels.push({ url, options });
+      const methode = (options.method ?? 'get').toLowerCase();
+      const u = new URL(url);
+      const h = options.headers ?? {};
+      if (!options.muteHttpExceptions) throw new Error('muteHttpExceptions attendu');
+      if (h.Authorization !== `Bearer ${OAUTH}`) return reponse(401);
+
+      if (u.hostname === 'lh3.googleusercontent.com') {
+        const m = /vignette-(.+)=s(\d+)$/.exec(u.pathname);
+        if (!m || m[2] !== '480') return reponse(404);
+        return reponse(200, Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 250]), {
+          'Content-Type': 'image/jpeg',
+        });
+      }
+
+      // Session de téléversement « resumable ».
+      if (url.startsWith(SESSION) && methode === 'put') {
+        const s = sessions.get(url);
+        if (!s) return reponse(404);
+        if (options.followRedirects !== false) throw new Error('le 308 ne doit pas être suivi');
+        const plage = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(h['Content-Range'] ?? '');
+        const octets = nonSignes(options.payload as number[]);
+        if (!plage || Number(plage[1]) !== s.n || Number(plage[3]) !== s.taille) return reponse(400);
+        if (Number(plage[2]) - Number(plage[1]) + 1 !== octets.length) return reponse(400);
+        s.recu.push(octets);
+        s.n += octets.length;
+        if (s.n < s.taille) return reponse(308, '', { Range: `bytes=0-${s.n - 1}` });
+        sessions.delete(url);
+        const id = ajouter({
+          ...s.meta,
+          contenu: Uint8Array.from(Buffer.concat(s.recu)),
+          modifiedTime: '2027-01-12T10:00:00.000Z',
+        });
+        return reponse(200, JSON.stringify(meta(elements.get(id)!)));
+      }
+      if (u.pathname === '/upload/drive/v3/files' && methode === 'post') {
+        if (u.searchParams.get('uploadType') !== 'resumable') return reponse(400);
+        const corps = JSON.parse(options.payload as string);
+        const taille = Number(h['X-Upload-Content-Length']);
+        if (h['X-Upload-Content-Type'] !== corps.mimeType || !(taille > 0)) return reponse(400);
+        const adresse = SESSION + String(sessions.size + 1);
+        sessions.set(adresse, { meta: corps, taille, recu: [], n: 0 });
+        return reponse(200, '', { Location: adresse });
+      }
+
+      if (u.hostname !== 'www.googleapis.com') return reponse(400);
+      if (u.pathname === '/drive/v3/files' && methode === 'get') {
+        const q = u.searchParams.get('q') ?? '';
+        const parent = /^'([^']+)' in parents and trashed=false$/.exec(q)?.[1];
+        if (!parent || !u.searchParams.get('fields')?.includes('nextPageToken')) return reponse(400);
+        const tous = enfants(parent)
+          .filter((e) => !e.trashed)
+          .sort((a, b) => a.name.localeCompare(b.name));
+        // Pages de 2 pour exercer nextPageToken.
+        const debut = Number(u.searchParams.get('pageToken') ?? 0);
+        const page = tous.slice(debut, debut + 2);
+        return reponse(
+          200,
+          JSON.stringify({
+            files: page.map(meta),
+            ...(debut + 2 < tous.length ? { nextPageToken: String(debut + 2) } : {}),
+          }),
+        );
+      }
+      const m = /^\/drive\/v3\/files\/([^/]+)$/.exec(u.pathname);
+      if (m) {
+        const e = elements.get(m[1]!);
+        if (!e) return reponse(404, '{"error":{"code":404}}');
+        if (methode === 'patch') {
+          Object.assign(e, JSON.parse(options.payload as string));
+          return reponse(200, JSON.stringify({ id: e.id, trashed: e.trashed }));
+        }
+        if (u.searchParams.get('alt') === 'media') {
+          const plage = /^bytes=(\d+)-(\d+)$/.exec(h.Range ?? '');
+          if (!plage) return reponse(200, e.contenu);
+          return reponse(206, e.contenu.subarray(Number(plage[1]), Number(plage[2]) + 1));
+        }
+        return reponse(200, JSON.stringify(meta(e)));
+      }
+      return reponse(400);
+    },
+  };
+
+  return {
+    DriveApp,
+    UrlFetchApp,
+    ScriptApp: { getOAuthToken: () => OAUTH },
+    elements,
+    appels,
+    ajouter,
+    dossierClasseurs,
+    creations: () => creations,
+  };
+}
+
 function charger(proprietes: Record<string, string>, formulesEnPlus: Record<string, string[]> = {}) {
   // Le jeu brut contient « Charges » et les revenus : c'est au script de les filtrer.
   const demo = creerReponseDemo('2027-01-13', { revenus: true });
@@ -127,6 +371,9 @@ function charger(proprietes: Record<string, string>, formulesEnPlus: Record<stri
   let verrouille = false;
   const props = { ...proprietes };
   const cache = new Map<string, string>();
+  const drive = fauxDrive();
+  const journal: string[] = [];
+  const textes: string[] = [];
   const pad = (n: number) => String(n).padStart(2, '0');
   const contexte = {
     console,
@@ -159,6 +406,11 @@ function charger(proprietes: Record<string, string>, formulesEnPlus: Record<stri
         getAll: (ks: string[]) =>
           Object.fromEntries(ks.filter((k) => cache.has(k)).map((k) => [k, cache.get(k)])),
         putAll: (o: Record<string, string>) => Object.entries(o).forEach(([k, v]) => cache.set(k, v)),
+        put: (k: string, v: string) => {
+          if (v.length > 100000) throw new Error('Valeur trop grande');
+          cache.set(k, v);
+        },
+        remove: (k: string) => cache.delete(k),
       }),
     },
     ContentService: {
@@ -171,14 +423,21 @@ function charger(proprietes: Record<string, string>, formulesEnPlus: Record<stri
         const jour = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
         return motif === 'yyyy-MM-dd' ? jour : `${jour}T${pad(d.getHours())}:${pad(d.getMinutes())}:00+01:00`;
       },
+      base64Encode: (o: ArrayLike<number>) => Buffer.from(nonSignes(o)).toString('base64'),
+      base64Decode: (t: string) => signes(Uint8Array.from(Buffer.from(t, 'base64'))),
+      getUuid: () => randomUUID(),
     },
-    Logger: { log: () => {} },
+    Logger: { log: (m: unknown) => journal.push(String(m)) },
+    DriveApp: drive.DriveApp,
+    UrlFetchApp: drive.UrlFetchApp,
+    ScriptApp: drive.ScriptApp,
   };
   vm.createContext(contexte);
   vm.runInContext(readFileSync('apps-script/Noyau.gs', 'utf8'), contexte);
   vm.runInContext(readFileSync('apps-script/Code.gs', 'utf8'), contexte);
   const appeler = (fn: 'doGet' | 'doPost', arg: unknown) => {
     const sortie = (contexte as unknown as Record<string, (a: unknown) => { texte: string }>)[fn]!(arg);
+    textes.push(sortie.texte);
     return JSON.parse(sortie.texte);
   };
   return {
@@ -187,6 +446,10 @@ function charger(proprietes: Record<string, string>, formulesEnPlus: Record<stri
     props,
     cache,
     classeurs,
+    drive,
+    journal,
+    textes,
+    lancer: (fn: string) => (contexte as unknown as Record<string, () => unknown>)[fn]!(),
     verrouiller: () => {
       verrouille = true;
     },
@@ -584,6 +847,308 @@ describe('script Apps Script', () => {
         saisir({ cle: cle('Synthèse', 'Coût total du crédit'), libelle: 'Coût total du crédit', valeur: 1 })
           .erreur,
       ).toBe('ligne_modifiee');
+    });
+  });
+
+  describe('photos et maquettes 3D', () => {
+    const MIO = 1024 * 1024;
+    const CLES = ['DOSSIER_MEDIAS_PHOTOS_AVANT', 'DOSSIER_MEDIAS_PHOTOS_TRAVAUX', 'DOSSIER_MEDIAS_3D'];
+    const medias = () => s.get({ action: 'medias', jeton: JETON });
+    /** Dépose un fichier directement dans Drive (comme un glisser-déposer depuis l'ordinateur). */
+    const deposer = (cleDossier: string, name: string, taille: number, autres: Partial<ElementDrive> = {}) =>
+      s.drive.ajouter({ name, parents: [s.props[cleDossier]!], contenu: contenu(taille), ...autres });
+    const preparer = () => {
+      medias();
+      return {
+        photo: deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'salon.jpg', 1000, {
+          mimeType: 'image/jpeg',
+          vignette: true,
+          largeur: 4000,
+          hauteur: 3000,
+        }),
+        glb: deposer('DOSSIER_MEDIAS_3D', 'maison.glb', 5 * MIO + 123, { mimeType: 'model/gltf-binary' }),
+      };
+    };
+
+    it('crée les dossiers au premier appel, sous le dossier du classeur, puis les réutilise', () => {
+      const r = medias();
+      expect(r).toEqual({
+        ok: true,
+        categories: [
+          { id: 'photos-avant', fichiers: [] },
+          { id: 'photos-travaux', fichiers: [] },
+          { id: '3d', fichiers: [] },
+        ],
+      });
+      expect(s.drive.creations()).toBe(5); // follhome, medias, trois catégories
+      const follhome = [...s.drive.elements.values()].find((e) => e.name === 'follhome')!;
+      expect(follhome.parents).toEqual([s.drive.dossierClasseurs]);
+      const avant = s.drive.elements.get(s.props.DOSSIER_MEDIAS_PHOTOS_AVANT!)!;
+      expect(avant.name).toBe('photos-avant');
+      expect(s.drive.elements.get(avant.parents[0]!)!.name).toBe('medias');
+      for (const cle of CLES) expect(s.props[cle]).toMatch(/^drv/);
+      medias();
+      expect(s.drive.creations()).toBe(5);
+    });
+
+    it('recrée seulement un dossier mis à la corbeille, en retrouvant follhome/medias', () => {
+      medias();
+      const ancien = s.props.DOSSIER_MEDIAS_3D!;
+      s.drive.elements.get(ancien)!.trashed = true;
+      medias();
+      expect(s.drive.creations()).toBe(6);
+      expect(s.props.DOSSIER_MEDIAS_3D).not.toBe(ancien);
+      expect(s.drive.elements.get(s.props.DOSSIER_MEDIAS_3D!)!.name).toBe('3d');
+    });
+
+    it('liste les fichiers de chaque catégorie, filtrés par extension, sur plusieurs pages', () => {
+      const { photo, glb } = preparer();
+      deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'cuisine.PNG', 10, { mimeType: 'image/png' });
+      deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'notes.txt', 10);
+      deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'ancienne.jpg', 10, { trashed: true });
+      deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'vue.webp', 10);
+      deposer('DOSSIER_MEDIAS_3D', 'maison.gltf', 10);
+      deposer('DOSSIER_MEDIAS_3D', 'photo.jpg', 10);
+      const r = medias();
+      const [avant, travaux, trois] = r.categories;
+      expect(avant.fichiers.map((f: { nom: string }) => f.nom)).toEqual([
+        'cuisine.PNG',
+        'salon.jpg',
+        'vue.webp',
+      ]);
+      expect(avant.fichiers[1]).toEqual({
+        id: photo,
+        nom: 'salon.jpg',
+        mime: 'image/jpeg',
+        taille: 1000,
+        modifieLe: '2027-01-10T09:00:00.000Z',
+        largeur: 4000,
+        hauteur: 3000,
+      });
+      expect(avant.fichiers[0].largeur).toBeUndefined();
+      expect(travaux.fichiers).toEqual([]);
+      expect(trois.fichiers.map((f: { id: string }) => f.id)).toEqual([glb]);
+    });
+
+    it('refuse sans jeton', () => {
+      expect(s.get({ action: 'medias' }).erreur).toBe('jeton_invalide');
+      expect(s.get({ action: 'vignette', id: 'drv0000000001' }).erreur).toBe('jeton_invalide');
+      expect(s.post({ action: 'televerserDebut', categorie: '3d', nom: 'a.glb', taille: 1 }).erreur).toBe(
+        'jeton_invalide',
+      );
+      expect(s.post({ action: 'corbeille', id: 'drv0000000001', jeton: 'faux' }).erreur).toBe(
+        'jeton_invalide',
+      );
+      expect(s.drive.appels).toEqual([]);
+    });
+
+    it('refuse un identifiant hors des dossiers de médias, ou mal formé', () => {
+      const { photo } = preparer();
+      const appelsAvant = s.drive.appels.length;
+      for (const id of ['', 'court', '../../etc', "drv' or '1'='1", 'a'.repeat(9)]) {
+        expect(s.get({ action: 'vignette', jeton: JETON, id }).erreur).toBe('fichier_interdit');
+      }
+      expect(s.drive.appels.length).toBe(appelsAvant); // refusés avant tout appel à Drive
+      const ailleurs = s.drive.ajouter({ name: 'secret.jpg', parents: [s.drive.dossierClasseurs] });
+      expect(s.get({ action: 'vignette', jeton: JETON, id: ailleurs }).erreur).toBe('fichier_interdit');
+      expect(
+        s.get({ action: 'morceau', jeton: JETON, id: 'id-principal', debut: '0', fin: '10' }).erreur,
+      ).toBe('fichier_interdit');
+      expect(s.post({ action: 'corbeille', jeton: JETON, id: s.props.DOSSIER_MEDIAS_3D }).erreur).toBe(
+        'fichier_interdit',
+      );
+      const texte = deposer('DOSSIER_MEDIAS_PHOTOS_AVANT', 'notes.txt', 10);
+      expect(s.get({ action: 'morceau', jeton: JETON, id: texte, debut: '0', fin: '10' }).erreur).toBe(
+        'fichier_interdit',
+      );
+      expect(s.get({ action: 'vignette', jeton: JETON, id: 'drvInexistant01' }).erreur).toBe(
+        'fichier_introuvable',
+      );
+      expect(s.drive.elements.get(ailleurs)!.trashed).toBe(false);
+      expect(s.get({ action: 'vignette', jeton: JETON, id: photo }).ok).toBe(true);
+    });
+
+    it('renvoie une vignette de 480 px, mise en cache', () => {
+      const { photo, glb } = preparer();
+      const r = s.get({ action: 'vignette', jeton: JETON, id: photo });
+      expect(r).toEqual({
+        ok: true,
+        mime: 'image/jpeg',
+        donnees: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 250]).toString('base64'),
+      });
+      const lh3 = s.drive.appels.filter((a) => a.url.includes('lh3.'));
+      expect(lh3.map((a) => a.url)).toEqual([
+        `https://lh3.googleusercontent.com/drive-storage/vignette-${photo}=s480`,
+      ]);
+      expect(s.get({ action: 'vignette', jeton: JETON, id: photo })).toEqual(r);
+      expect(s.drive.appels.filter((a) => a.url.includes('lh3.')).length).toBe(1);
+      // Une modification du fichier change la clé du cache.
+      s.drive.elements.get(photo)!.modifiedTime = '2027-02-01T00:00:00.000Z';
+      s.get({ action: 'vignette', jeton: JETON, id: photo });
+      expect(s.drive.appels.filter((a) => a.url.includes('lh3.')).length).toBe(2);
+      expect(s.get({ action: 'vignette', jeton: JETON, id: glb }).erreur).toBe('pas_de_vignette');
+    });
+
+    it('renvoie un morceau, dans les bornes, avec la taille totale', () => {
+      const { glb } = preparer();
+      const total = 5 * MIO + 123;
+      const attendu = contenu(total);
+      const lire = (debut: number, fin: number) =>
+        s.get({ action: 'morceau', jeton: JETON, id: glb, debut: String(debut), fin: String(fin) });
+      const a = lire(0, 4 * MIO);
+      expect(a.ok).toBe(true);
+      expect(a.taille).toBe(total);
+      expect(Buffer.from(a.donnees, 'base64').equals(Buffer.from(attendu.subarray(0, 4 * MIO)))).toBe(true);
+      expect(s.drive.appels.at(-1)!.options.headers!.Range).toBe(`bytes=0-${4 * MIO - 1}`);
+      // Dernier morceau : la fin est ramenée à la taille du fichier.
+      const b = lire(4 * MIO, 8 * MIO);
+      expect(Buffer.from(b.donnees, 'base64').equals(Buffer.from(attendu.subarray(4 * MIO)))).toBe(true);
+      expect(lire(0, 4 * MIO + 1).erreur).toBe('morceau_invalide');
+      expect(lire(10, 10).erreur).toBe('morceau_invalide');
+      expect(lire(-1, 10).erreur).toBe('morceau_invalide');
+      expect(lire(total, total + 10).erreur).toBe('morceau_invalide');
+      expect(s.get({ action: 'morceau', jeton: JETON, id: glb, debut: 'x', fin: '10' }).erreur).toBe(
+        'morceau_invalide',
+      );
+    });
+
+    it('téléverse un fichier en deux morceaux jusqu’à « termine »', () => {
+      medias();
+      const taille = 4 * MIO + 1000;
+      const octets = contenu(taille, 3);
+      const d = s.post({
+        action: 'televerserDebut',
+        jeton: JETON,
+        categorie: '3d',
+        nom: 'C:\\maquettes\\maison v2.glb',
+        mime: '',
+        taille,
+      });
+      expect(d).toEqual({ ok: true, televersement: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+      const debutAppel = s.drive.appels.at(-1)!;
+      expect(debutAppel.options.headers!['X-Upload-Content-Type']).toBe('model/gltf-binary');
+      expect(JSON.parse(debutAppel.options.payload as string)).toEqual({
+        name: 'maison v2.glb',
+        parents: [s.props.DOSSIER_MEDIAS_3D],
+        mimeType: 'model/gltf-binary',
+      });
+      const envoyer = (debut: number, fin: number) =>
+        s.post({
+          action: 'televerserMorceau',
+          jeton: JETON,
+          televersement: d.televersement,
+          debut,
+          donnees: Buffer.from(octets.subarray(debut, fin)).toString('base64'),
+        });
+      // Un morceau intermédiaire qui n'est pas un multiple de 256 Kio est refusé.
+      expect(envoyer(0, 1000).erreur).toBe('morceau_invalide');
+      expect(envoyer(0, 4 * MIO)).toEqual({ ok: true, recu: 4 * MIO });
+      const fin = envoyer(4 * MIO, taille);
+      expect(fin).toMatchObject({
+        ok: true,
+        termine: true,
+        media: { nom: 'maison v2.glb', mime: 'model/gltf-binary', taille },
+      });
+      const cree = s.drive.elements.get(fin.media.id)!;
+      expect(cree.parents).toEqual([s.props.DOSSIER_MEDIAS_3D]);
+      expect(Buffer.from(cree.contenu).equals(Buffer.from(octets))).toBe(true);
+      // La session est oubliée.
+      expect(envoyer(4 * MIO, taille).erreur).toBe('televersement_inconnu');
+      expect(medias().categories[2].fichiers.map((f: { id: string }) => f.id)).toEqual([fin.media.id]);
+    });
+
+    it('refuse un morceau trop gros, hors du fichier, ou une session inconnue', () => {
+      medias();
+      const d = s.post({
+        action: 'televerserDebut',
+        jeton: JETON,
+        categorie: '3d',
+        nom: 'a.glb',
+        taille: 9 * MIO,
+      });
+      const envoyer = (debut: number, n: number, televersement = d.televersement) =>
+        s.post({
+          action: 'televerserMorceau',
+          jeton: JETON,
+          televersement,
+          debut,
+          donnees: Buffer.from(contenu(n)).toString('base64'),
+        });
+      expect(envoyer(0, 4 * MIO + 256 * 1024).erreur).toBe('morceau_invalide');
+      expect(envoyer(8 * MIO, 2 * MIO).erreur).toBe('morceau_invalide');
+      expect(envoyer(-1, 10).erreur).toBe('morceau_invalide');
+      expect(envoyer(0, 10, 'inconnu-0000-0000-0000').erreur).toBe('televersement_inconnu');
+      expect(envoyer(0, 10, 'https://exemple.test/x').erreur).toBe('televersement_inconnu');
+    });
+
+    it.each([
+      [{ categorie: 'photos-avant', nom: 'virus.exe', taille: 10 }, 'extension_refusee'],
+      [{ categorie: '3d', nom: 'maison.gltf', taille: 10 }, 'extension_refusee'],
+      [{ categorie: 'photos-travaux', nom: 'plan.jpg', taille: 40 * 1024 * 1024 + 1 }, 'fichier_trop_gros'],
+      [{ categorie: '3d', nom: 'maison.glb', taille: 300 * 1024 * 1024 + 1 }, 'fichier_trop_gros'],
+      [{ categorie: 'autre', nom: 'a.jpg', taille: 10 }, 'categorie_inconnue'],
+      [{ categorie: '3d', nom: 'a.glb', taille: 1.5 }, 'taille_invalide'],
+    ])('refuse le téléversement %o', (fichier, erreur) => {
+      expect(s.post({ action: 'televerserDebut', jeton: JETON, ...fichier }).erreur).toBe(erreur);
+      expect(s.drive.appels.some((a) => a.url.includes('/upload/'))).toBe(false);
+    });
+
+    it('met un fichier à la corbeille', () => {
+      const { photo } = preparer();
+      expect(s.post({ action: 'corbeille', jeton: JETON, id: photo })).toEqual({ ok: true });
+      expect(s.drive.elements.get(photo)!.trashed).toBe(true);
+      expect(s.drive.appels.at(-1)!.options.method).toBe('patch');
+      expect(medias().categories[0].fichiers).toEqual([]);
+      expect(s.post({ action: 'corbeille', jeton: JETON, id: photo }).erreur).toBe('fichier_introuvable');
+    });
+
+    it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
+      let d = s.get({ action: 'diagnostic', jeton: JETON });
+      expect(d.version).toBe('1.4.0');
+      expect(d.medias.dossiers).toEqual({ 'photos-avant': false, 'photos-travaux': false, '3d': false });
+      expect(s.drive.creations()).toBe(0); // le diagnostic ne crée rien
+      preparer();
+      d = s.get({ action: 'diagnostic', jeton: JETON });
+      expect(d.medias).toEqual({
+        dossiers: { 'photos-avant': true, 'photos-travaux': true, '3d': true },
+        fichiers: { 'photos-avant': 1, 'photos-travaux': 0, '3d': 1 },
+      });
+      expect(JSON.stringify(d)).not.toMatch(/drv\d/);
+    });
+
+    it('initialiserMedias crée les dossiers et ne journalise que leurs noms', () => {
+      s.lancer('initialiserMedias');
+      expect(s.drive.creations()).toBe(5);
+      expect(s.journal).toEqual([
+        'Dossier prêt : follhome/medias/photos-avant (0 fichier(s) reconnu(s)).',
+        'Dossier prêt : follhome/medias/photos-travaux (0 fichier(s) reconnu(s)).',
+        'Dossier prêt : follhome/medias/3d (0 fichier(s) reconnu(s)).',
+      ]);
+    });
+
+    it('aucune réponse ne contient l’adresse de session ni le jeton OAuth', () => {
+      const { photo, glb } = preparer();
+      const d = s.post({
+        action: 'televerserDebut',
+        jeton: JETON,
+        categorie: 'photos-avant',
+        nom: 'a.jpg',
+        taille: 300,
+      });
+      s.post({
+        action: 'televerserMorceau',
+        jeton: JETON,
+        televersement: d.televersement,
+        debut: 0,
+        donnees: Buffer.from(contenu(300)).toString('base64'),
+      });
+      s.get({ action: 'vignette', jeton: JETON, id: photo });
+      s.get({ action: 'morceau', jeton: JETON, id: glb, debut: '0', fin: '100' });
+      s.get({ action: 'diagnostic', jeton: JETON });
+      s.lancer('initialiserMedias');
+      const tout = [...s.textes, ...s.journal].join('\n');
+      expect(s.textes.length).toBeGreaterThan(4);
+      for (const secret of ['SESSION-SECRETE', 'upload_id', OAUTH, JETON]) expect(tout).not.toContain(secret);
     });
   });
 });

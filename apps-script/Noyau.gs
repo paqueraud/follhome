@@ -1803,8 +1803,129 @@ var Noyau = (function(exports) {
 			}
 		};
 	}
+	// src/noyau/medias.ts
+	var DOSSIER_APPLICATION = "follhome";
+	var DOSSIER_MEDIAS = "medias";
+	var MO = 1048576;
+	var EXTENSIONS_PHOTO = [
+		"jpg",
+		"jpeg",
+		"png",
+		"webp",
+		"heic",
+		"heif"
+	];
+	var CATEGORIES_MEDIAS = [
+		{
+			id: "photos-avant",
+			nom: "Photos avant",
+			description: "La maison telle qu’elle était à l’achat (photos de l’annonce, visites).",
+			dossier: "photos-avant",
+			genre: "photo",
+			extensions: EXTENSIONS_PHOTO,
+			tailleMax: 40 * MO
+		},
+		{
+			id: "photos-travaux",
+			nom: "Projets de travaux",
+			description: "Inspirations, plans et photos des projets de travaux.",
+			dossier: "photos-travaux",
+			genre: "photo",
+			extensions: EXTENSIONS_PHOTO,
+			tailleMax: 40 * MO
+		},
+		{
+			id: "3d",
+			nom: "Maquettes 3D",
+			description: "Modèles 3D de la maison au format GLB.",
+			dossier: "3d",
+			genre: "modele3d",
+			extensions: ["glb"],
+			tailleMax: 300 * MO
+		}
+	];
+	/**
+	* Taille d'un morceau échangé avec le script (téléversement et téléchargement) :
+	* 4 Mio, multiple de 256 Kio comme l'exige le téléversement « resumable » de Drive.
+	* Encodé en base64, un morceau fait environ 5,6 Mo, sous les limites d'Apps Script.
+	*/
+	var TAILLE_MORCEAU = 4 * MO;
+	function categorie(id) {
+		return CATEGORIES_MEDIAS.find((c) => c.id === id);
+	}
+	function extension(nom) {
+		const i = nom.lastIndexOf(".");
+		return i < 0 ? "" : nom.slice(i + 1).toLowerCase();
+	}
+	/** Type MIME retenu pour un fichier (les téléphones envoient parfois un type vide). */
+	function mimePour(nom, mimeNavigateur = "") {
+		const ext = extension(nom);
+		if (ext === "glb") return "model/gltf-binary";
+		if (mimeNavigateur.startsWith("image/")) return mimeNavigateur;
+		return {
+			jpg: "image/jpeg",
+			jpeg: "image/jpeg",
+			png: "image/png",
+			webp: "image/webp",
+			heic: "image/heic",
+			heif: "image/heif"
+		}[ext] ?? "application/octet-stream";
+	}
+	/** Nom de fichier sans chemin ni caractère gênant, extension conservée. */
+	function nomPropre(nom) {
+		return [...nom.split(/[\\/]/).pop() ?? ""].map((c) => c.charCodeAt(0) < 32 || "<>:\"|?*".includes(c) ? "_" : c).join("").replace(/\s+/g, " ").trim().slice(-150) || "fichier";
+	}
+	/** Contrôle un fichier avant téléversement (fait par l'application, refait par le script). */
+	function validerFichier(categorieId, nom, taille, mime = "") {
+		const c = categorie(categorieId);
+		if (!c) return {
+			ok: false,
+			erreur: "categorie_inconnue"
+		};
+		if (typeof nom !== "string" || !nom.trim()) return {
+			ok: false,
+			erreur: "nom_manquant"
+		};
+		const propre = nomPropre(nom);
+		if (!c.extensions.includes(extension(propre))) return {
+			ok: false,
+			erreur: "extension_refusee"
+		};
+		if (typeof taille !== "number" || !Number.isInteger(taille) || taille <= 0) return {
+			ok: false,
+			erreur: "taille_invalide"
+		};
+		if (taille > c.tailleMax) return {
+			ok: false,
+			erreur: "fichier_trop_gros"
+		};
+		return {
+			ok: true,
+			nom: propre,
+			mime: mimePour(propre, mime)
+		};
+	}
+	/** Bornes des morceaux d'un fichier : [debut, fin[ successifs. */
+	function morceaux(taille, pas = TAILLE_MORCEAU) {
+		const liste = [];
+		for (let d = 0; d < taille; d += pas) liste.push([d, Math.min(taille, d + pas)]);
+		return liste;
+	}
+	/** Contrôle une demande de morceau (téléchargement). */
+	function validerMorceau(debut, fin) {
+		const d = Number(debut);
+		const f = Number(fin);
+		if (!Number.isInteger(d) || !Number.isInteger(f) || d < 0 || f <= d || f - d > 4194304) return null;
+		return {
+			debut: d,
+			fin: f
+		};
+	}
+	exports.CATEGORIES_MEDIAS = CATEGORIES_MEDIAS;
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
 	exports.COLONNE_DATE = COLONNE_DATE;
+	exports.DOSSIER_APPLICATION = DOSSIER_APPLICATION;
+	exports.DOSSIER_MEDIAS = DOSSIER_MEDIAS;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
@@ -1817,6 +1938,7 @@ var Noyau = (function(exports) {
 	exports.STATUTS = STATUTS;
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
 	exports.TABLEAU_AJOUT = TABLEAU_AJOUT;
+	exports.TAILLE_MORCEAU = TAILLE_MORCEAU;
 	exports.TITRE_DATES_CLES = TITRE_DATES_CLES;
 	exports.afficherValeur = afficherValeur;
 	exports.ajouterJours = ajouterJours;
@@ -1827,6 +1949,7 @@ var Noyau = (function(exports) {
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
+	exports.categorie = categorie;
 	exports.colonneLibelles = colonneLibelles;
 	exports.commencePar = commencePar;
 	exports.comparerEcheances = comparerEcheances;
@@ -1856,6 +1979,7 @@ var Noyau = (function(exports) {
 	exports.estOuvre = estOuvre;
 	exports.estTableauConnu = estTableauConnu;
 	exports.estVide = estVide;
+	exports.extension = extension;
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
 	exports.formuleRepere = formuleRepere;
@@ -1870,8 +1994,11 @@ var Noyau = (function(exports) {
 	exports.lireTableau = lireTableau;
 	exports.lireTableauNomme = lireTableauNomme;
 	exports.memeLibelle = memeLibelle;
+	exports.mimePour = mimePour;
+	exports.morceaux = morceaux;
 	exports.niveauPourEcart = niveauPourEcart;
 	exports.nomFerie = nomFerie;
+	exports.nomPropre = nomPropre;
 	exports.normaliser = normaliser;
 	exports.paques = paques;
 	exports.positionInsertion = positionInsertion;
@@ -1889,6 +2016,8 @@ var Noyau = (function(exports) {
 	exports.validerAjout = validerAjout;
 	exports.validerEcriture = validerEcriture;
 	exports.validerEntree = validerEntree;
+	exports.validerFichier = validerFichier;
+	exports.validerMorceau = validerMorceau;
 	exports.versJour = versJour;
 	exports.versSaisie = versSaisie;
 	return exports;

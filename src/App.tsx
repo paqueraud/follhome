@@ -13,6 +13,7 @@ import Entrees from './ecrans/Entrees.tsx';
 import { FichePoste, ListeTravaux } from './ecrans/Travaux.tsx';
 import Conseils from './ecrans/Conseils.tsx';
 import Recherche from './ecrans/Recherche.tsx';
+import { FicheMedia, GalerieMedias } from './ecrans/Medias.tsx';
 import Config from './ecrans/Config.tsx';
 import Reglages from './ecrans/Reglages.tsx';
 import TableauDeBord from './ecrans/TableauDeBord.tsx';
@@ -31,6 +32,8 @@ export default function App() {
         <Route path="/travaux/poste" element={<FichePoste />} />
         <Route path="/conseils" element={<Conseils />} />
         <Route path="/recherche" element={<Recherche />} />
+        <Route path="/medias" element={<GalerieMedias />} />
+        <Route path="/medias/:categorie/:id" element={<FicheMedia />} />
         <Route path="/jalons" element={<ListeJalons />} />
         <Route path="/jalons/:n" element={<FicheJalon />} />
         <Route path="/a-faire" element={<ListeAFaire />} />

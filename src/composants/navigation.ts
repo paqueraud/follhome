@@ -11,6 +11,7 @@ import {
   IconeListe,
   IconeLoupe,
   IconeOutils,
+  IconePhoto,
   IconePlus,
   IconeReglages,
 } from './Icones.tsx';
@@ -36,6 +37,7 @@ export const NAV_SECONDAIRE: EntreeNav[] = [
   { chemin: '/vigilance', libelle: 'Vigilance', Icone: IconeBouclier },
   { chemin: '/finances', libelle: 'Finances', Icone: IconeEuro },
   { chemin: '/travaux', libelle: 'Travaux', Icone: IconeOutils },
+  { chemin: '/medias', libelle: 'Photos et 3D', Icone: IconePhoto },
   { chemin: '/conseils', libelle: 'Conseils', Icone: IconeAmpoule },
   { chemin: '/recherche', libelle: 'Recherche', Icone: IconeLoupe },
   { chemin: '/reglages', libelle: 'Réglages', Icone: IconeReglages },

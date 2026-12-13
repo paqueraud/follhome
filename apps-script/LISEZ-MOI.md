@@ -4,7 +4,7 @@ Le script fait le lien entre l'application et les deux classeurs Google Sheets. 
 
 | Fichier           | Rôle                                                                                                                                                  |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Code.gs`         | Points d'entrée (lecture, écriture, ajout, diagnostic), jeton, cache, fonctions à lancer depuis l'éditeur.                                            |
+| `Code.gs`         | Points d'entrée (lecture, écriture, ajout, diagnostic, photos et 3D), jeton, cache, fonctions à lancer depuis l'éditeur.                              |
 | `Noyau.gs`        | **Généré** par `npm run script:noyau` à partir de `src/noyau/` : lecture des onglets, confidentialité, dates, urgences. Ne pas le modifier à la main. |
 | `appsscript.json` | Manifeste : fuseau Europe/Paris, publication web, autorisations.                                                                                      |
 
@@ -52,7 +52,7 @@ Cliquez sur **Enregistrer les propriétés du script**.
 3. Google demande une autorisation :
    - **Examiner les autorisations**, choisissez votre compte ;
    - l'écran « Google n'a pas validé cette application » est normal pour un script personnel : **Paramètres avancés → Accéder à FollHome (non sécurisé)** ;
-   - **Autoriser**. Le script demande l'accès aux feuilles de calcul, à l'envoi de courriels (rappels), aux déclencheurs (rappel quotidien) et à l'agenda (option agenda). Il n'agit qu'avec votre compte.
+   - **Autoriser**. Le script demande l'accès aux feuilles de calcul, à l'envoi de courriels (rappels), aux déclencheurs (rappel quotidien), à l'agenda (option agenda), à Google Drive et aux appels vers un service externe (photos et 3D, voir plus bas). Il n'agit qu'avec votre compte.
 4. Le journal d'exécution affiche « Jeton créé ». Le jeton lui-même n'est jamais affiché dans le journal : retrouvez-le dans **Paramètres du projet → Propriétés du script → JETON**.
 5. Choisissez la fonction **testerLecture**, puis **Exécuter**. Le journal liste chaque onglet avec la ligne d'en-têtes repérée. Tout doit être trouvé ; sinon voir « Dépannage ».
 
@@ -80,6 +80,43 @@ Quand `Code.gs` ou `Noyau.gs` change dans le dépôt :
 2. **Déployer → Gérer les déploiements**, crayon sur le déploiement existant, **Version : Nouvelle version**, **Déployer**.
 
 L'adresse `/exec` ne change pas. Ne créez pas de « Nouveau déploiement » : cela change l'adresse et oblige à reconfigurer les téléphones.
+
+## Photos et 3D (version 1.4.0)
+
+Les photos et les maquettes 3D sont rangées dans votre Google Drive, **à côté des classeurs** (dans le dossier qui contient le classeur principal) :
+
+```
+<dossier du classeur principal>/
+  follhome/
+    medias/
+      photos-avant/     photos de la maison à l'achat : jpg, jpeg, png, webp, heic, heif (40 Mo au plus)
+      photos-travaux/   inspirations, plans, photos des travaux : mêmes formats (40 Mo au plus)
+      3d/               maquettes 3D au format .glb uniquement (300 Mo au plus)
+```
+
+- Les fichiers **ne sont jamais partagés par lien**. Le script les lit avec votre compte et les transmet à l'application seulement avec le jeton.
+- Le script ne touche qu'aux fichiers de ces trois dossiers : il refuse tout autre identifiant de fichier.
+- « Supprimer » dans l'application met le fichier dans la **corbeille de Drive** : il reste récupérable 30 jours (Drive → Corbeille → Restaurer).
+- Les identifiants des trois dossiers sont mémorisés automatiquement dans les propriétés du script (`DOSSIER_MEDIAS_PHOTOS_AVANT`, `DOSSIER_MEDIAS_PHOTOS_TRAVAUX`, `DOSSIER_MEDIAS_3D`). Les dossiers sont retrouvés par ces identifiants : les renommer ou les déplacer ne casse rien. Un dossier mis à la corbeille est recréé au prochain appel, sous `follhome/medias` à côté du classeur.
+
+### Mise en service (une fois, sur l'ordinateur)
+
+1. Recopiez `Code.gs`, `Noyau.gs` **et** `appsscript.json` dans l'éditeur (le manifeste ajoute deux autorisations : Google Drive et les appels externes, avec lesquels le script interroge l'API de Drive).
+2. Choisissez la fonction **initialiserMedias**, puis **Exécuter**. Google redemande les autorisations : acceptez-les comme à l'étape 4 (« Paramètres avancés → Accéder à FollHome »).
+3. Le journal affiche trois lignes « Dossier prêt : follhome/medias/… ». Les dossiers sont visibles dans Drive à côté du classeur.
+4. Mettez à jour le déploiement (voir « Mettre à jour le script » : **Gérer les déploiements → Nouvelle version**). Sans cette étape, l'application reçoit « action_inconnue ».
+5. Dans l'application, **Réglages → Diagnostic** : la rubrique « Médias » doit indiquer les trois dossiers trouvés.
+
+Tant que `initialiserMedias` n'a pas été lancé, l'application peut renvoyer une page d'erreur de Google à la place du JSON : les nouvelles autorisations n'ont pas encore été accordées.
+
+### Déposer beaucoup de fichiers d'un coup
+
+Depuis le téléphone, l'application envoie les fichiers un par un, par morceaux de 4 Mo. Pour un grand nombre de photos ou une grosse maquette, passez plutôt par l'ordinateur :
+
+1. Ouvrez [drive.google.com](https://drive.google.com) avec le compte propriétaire des classeurs, puis le dossier `follhome/medias/photos-avant` (ou `photos-travaux`, ou `3d`).
+2. **Glissez** les fichiers depuis l'explorateur Windows dans la fenêtre du navigateur (ou **Nouveau → Importer des fichiers**). Vous pouvez aussi utiliser Google Drive pour ordinateur et copier les fichiers dans le dossier synchronisé.
+3. Dans l'application, **Actualiser** : les fichiers apparaissent. Seules les extensions acceptées par la catégorie sont affichées (un `.txt` ou un `.gltf` déposé dans ces dossiers est ignoré ; pour la 3D, exportez en `.glb`).
+4. Les vignettes sont calculées par Drive : juste après un dépôt, une photo (surtout HEIC) peut s'afficher quelques minutes sans vignette.
 
 ## Ce que le script modifie dans les classeurs
 
@@ -127,4 +164,6 @@ En cas de doute (lien de configuration envoyé au mauvais endroit, téléphone p
 | « Erreur dans le script (… Classeur introuvable) » | `ID_PRINCIPAL` ou `ID_TRAVAUX` erroné.                                                                                                                   |
 | Diagnostic : « en-têtes introuvables »             | La première colonne du tableau n'est plus « N° » (ou « Lot ») : rétablir le libellé dans le classeur.                                                    |
 | Diagnostic : « Colonne … introuvable »             | Un en-tête a été renommé. Rétablir le libellé, ou adapter `src/noyau/schemas.ts` puis régénérer `Noyau.gs`.                                              |
+| Photos : « fichier_interdit »                      | Le fichier n'est pas directement dans un des trois dossiers `follhome/medias/…`, ou son extension n'est pas acceptée.                                    |
+| Photos : « action_inconnue » ou page d'erreur      | Script pas mis à jour en 1.4.0 ou `initialiserMedias` pas lancé : voir « Photos et 3D ».                                                                 |
 | Données anciennes après une modification à la main | Le script garde les lectures 5 minutes en cache : patientez, puis **Actualiser**.                                                                        |

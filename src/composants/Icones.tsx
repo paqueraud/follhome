@@ -130,3 +130,16 @@ export const IconeAjout = (p: Props) => (
     <path d="M12 5v14M5 12h14" />
   </Base>
 );
+export const IconePhoto = (p: Props) => (
+  <Base {...p}>
+    <rect x="3" y="5" width="18" height="15" rx="2" />
+    <circle cx="9" cy="11" r="2" />
+    <path d="M21 17l-5-5-8 8" />
+  </Base>
+);
+export const IconeCube = (p: Props) => (
+  <Base {...p}>
+    <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
+    <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
+  </Base>
+);

@@ -45,6 +45,28 @@ function Diagnostic({ d }: { d: ReponseDiagnostic }) {
       <p>
         Script version {d.version}, interrogé le {date(d.luLe.slice(0, 10))} à {d.luLe.slice(11, 16)}.
       </p>
+      {d.medias && (
+        <div>
+          <h3 className="font-semibold">Photos et 3D (Google Drive)</h3>
+          {d.medias.erreur ? (
+            <p className="text-red-700 dark:text-red-300">{d.medias.erreur}</p>
+          ) : (
+            <ul className="mt-1 space-y-1">
+              {Object.entries(d.medias.dossiers ?? {}).map(([k, v]) => (
+                <li key={k} className="flex items-center gap-1.5">
+                  {ok(v)} follhome/medias/{k}
+                  {v && d.medias?.fichiers?.[k] !== undefined && (
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {' '}
+                      : {d.medias.fichiers[k]} fichier(s)
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <div>
         <h3 className="font-semibold">Propriétés du script</h3>
         <ul className="mt-1 space-y-1">

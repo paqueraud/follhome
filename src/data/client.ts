@@ -45,7 +45,7 @@ async function analyser<T>(reponse: Response): Promise<T> {
   return objet as T;
 }
 
-async function appelerGet<T>(url: string, parametres: Record<string, string>): Promise<T> {
+export async function appelerGet<T>(url: string, parametres: Record<string, string>): Promise<T> {
   const adresse = `${url}?${new URLSearchParams(parametres).toString()}`;
   let reponse: Response;
   try {
@@ -93,6 +93,8 @@ export interface ReponseDiagnostic {
   classeurs: Record<string, { ouvert: boolean; erreur?: string; fuseau?: string; onglets?: string[] }>;
   tableaux: TableauDiagnostic[];
   synthese: { chiffresCles: Record<string, number | null>; lignesMasquees: number[] } | null;
+  /** Dossiers des photos et maquettes 3D (script 1.4.0 et plus). */
+  medias?: { dossiers?: Record<string, boolean>; fichiers?: Record<string, number>; erreur?: string };
 }
 
 export function diagnostiquer(url: string, jeton: string): Promise<ReponseDiagnostic> {
