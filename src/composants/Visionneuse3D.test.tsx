@@ -30,7 +30,7 @@ describe('Visionneuse3D', () => {
     expect(creer).toHaveBeenCalledTimes(1);
     expect(mv.getAttribute('src')).toBe('blob:demo');
     expect(mv.hasAttribute('camera-controls')).toBe(true);
-    expect(mv.getAttribute('touch-action')).toBe('pan-y');
+    expect(mv.getAttribute('touch-action')).toBe('none');
     expect(screen.getByRole('button', { name: /Recentrer/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Rotation auto/ })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: /Plein écran/ })).toBeInTheDocument();
@@ -85,5 +85,16 @@ describe('Visionneuse3D', () => {
     const { unmount } = rendre();
     unmount();
     expect(revoquer).toHaveBeenCalledWith('blob:demo');
+  });
+});
+
+describe('gestes dans la visionneuse', () => {
+  it('bloque le geste du navigateur (actualisation) pendant un glissement sur la maquette', () => {
+    const { container } = render(<Visionneuse3D source={new Blob([creerGlbDemo()])} titre="Maison" />);
+    const zone = container.querySelector('model-viewer')!.parentElement!;
+    const evt = new Event('touchmove', { bubbles: true, cancelable: true });
+    zone.dispatchEvent(evt);
+    expect(evt.defaultPrevented).toBe(true);
+    expect(zone.className).toContain('touch-none');
   });
 });

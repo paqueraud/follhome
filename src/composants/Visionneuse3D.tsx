@@ -75,6 +75,19 @@ export default function Visionneuse3D({ source, titre }: { source: Blob | string
 function Visionneuse({ source, titre }: { source: Blob | string; titre: string }) {
   const cadre = useRef<HTMLDivElement>(null);
   const visionneuse = useRef<ElementModelViewer>(null);
+  const zoneGestes = useRef<HTMLDivElement>(null);
+
+  // Safari (iPhone) ignore parfois touch-action : on bloque aussi le geste par défaut du navigateur.
+  // L'écouteur doit être « non passif » pour que preventDefault soit pris en compte.
+  useEffect(() => {
+    const zone = zoneGestes.current;
+    if (!zone) return;
+    const bloquer = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    zone.addEventListener('touchmove', bloquer, { passive: false });
+    return () => zone.removeEventListener('touchmove', bloquer);
+  }, []);
   const [etat, setEtat] = useState<Etat>({ phase: 'chargement', pourcentage: 0 });
   const [rotation, setRotation] = useState(false);
   const [pleinEcranNatif, setPleinEcranNatif] = useState(false);
@@ -216,7 +229,11 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
             : 'rounded-2xl ring-1 ring-slate-200 dark:ring-slate-800'
       }`}
     >
-      <div className={`relative w-full ${hauteur} ${pleinEcran ? 'flex-1' : ''}`}>
+      {/* Tous les gestes dans la zone vont à la maquette : ni défilement, ni « tirer pour actualiser ». */}
+      <div
+        ref={zoneGestes}
+        className={`relative w-full touch-none overscroll-none ${hauteur} ${pleinEcran ? 'flex-1' : ''}`}
+      >
         <model-viewer
           ref={visionneuse}
           alt={`Maquette 3D : ${titre}`}
@@ -224,7 +241,7 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
           reveal="auto"
           camera-controls
           camera-orbit={ORBITE_INITIALE}
-          touch-action="pan-y"
+          touch-action="none"
           interaction-prompt="none"
           auto-rotate={rotation || undefined}
           auto-rotate-delay={0}
