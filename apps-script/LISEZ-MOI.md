@@ -177,3 +177,8 @@ modification la plus récente l'emporte, et rien de ce qui a été saisi avant l
 
 Mise à jour : recopier `Code.gs` et `Noyau.gs`, puis « Déployer → Gérer les déploiements → Modifier →
 Nouvelle version ». Aucune nouvelle autorisation n'est nécessaire (l'accès à Drive date de la version 1.4.0).
+
+### Version 1.6.0
+
+Toute liste de questions de l'application (compromis, courtier, et les suivantes) est synchronisée
+dans `follhome/notes/<nom>.json`, sans nouveau déploiement pour les listes à venir.

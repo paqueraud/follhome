@@ -23,7 +23,10 @@ export interface EtatNotes {
   perso: QuestionNote[];
 }
 
-export const CLES_NOTES = ['compromis'] as const;
+/** Nom de liste accepté par le script (devient le nom du fichier JSON dans Drive). */
+export function cleNotesValide(cle: unknown): cle is string {
+  return typeof cle === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(cle);
+}
 export const DOSSIER_NOTES = 'notes';
 /** Taille maximale acceptée par le script (texte JSON). */
 export const TAILLE_MAX_NOTES = 200_000;

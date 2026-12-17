@@ -1,22 +1,18 @@
 // Questions à poser et points à vérifier lors de la signature du compromis de vente.
 // Contenu générique (règles et usages, aucune donnée du projet) : les réponses obtenues
-// sont notées sur le téléphone seulement (localStorage), jamais envoyées ailleurs.
+// sont synchronisées entre appareils (src/data/questions.ts).
+import {
+  enregistrerNotes,
+  lireNotes,
+  useNotes,
+  versTexteNotes,
+  type EtatQuestions,
+  type PointQuestion,
+  type RubriqueQuestions,
+} from './questions.ts';
 
-export interface PointCompromis {
-  id: string;
-  question: string;
-  /** Pourquoi c'est important, ce qu'il faut obtenir. */
-  detail: string;
-  /** À ne surtout pas oublier. */
-  essentiel?: boolean;
-}
-
-export interface RubriqueCompromis {
-  id: string;
-  titre: string;
-  resume: string;
-  points: PointCompromis[];
-}
+export type PointCompromis = PointQuestion;
+export type RubriqueCompromis = RubriqueQuestions;
 
 export const RUBRIQUES_COMPROMIS: RubriqueCompromis[] = [
   {
@@ -255,150 +251,12 @@ export const RUBRIQUES_COMPROMIS: RubriqueCompromis[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// Réponses notées : gardées sur l'appareil et synchronisées par le script (Google Drive,
-// follhome/notes/compromis.json). Fusion élément par élément : src/noyau/notes.ts.
+// Adaptateurs (la liste du compromis a précédé les listes génériques)
 
-import { useEffect, useState } from 'react';
-import {
-  fusionnerNotes,
-  memesNotes,
-  normaliserNotes,
-  type EtatNotes,
-  type QuestionNote,
-  type ReponseNote,
-} from '../noyau/notes.ts';
-import { appelerPost, ErreurScript } from './client.ts';
-import { estModeDemo, lireReglages } from './reglages.ts';
-
-export type ReponseCompromis = ReponseNote;
-export type QuestionPerso = QuestionNote;
-export type EtatCompromis = EtatNotes;
-
-const CLE = 'follhome.compromis';
-const CLE_NOTES = 'compromis';
-
-export function lireCompromis(): EtatCompromis {
-  try {
-    const brut = localStorage.getItem(CLE);
-    if (brut) return normaliserNotes(JSON.parse(brut));
-  } catch {
-    // Données illisibles : on repart de zéro.
-  }
-  return { reponses: {}, perso: [] };
-}
-
-export function enregistrerCompromis(e: EtatCompromis): void {
-  try {
-    localStorage.setItem(CLE, JSON.stringify(e));
-  } catch {
-    // Stockage plein ou refusé : les réponses restent à l'écran.
-  }
-}
-
-export type EtatSynchro = 'demo' | 'en-cours' | 'ok' | 'hors-ligne' | 'script-ancien' | 'erreur';
-
-// Moteur de synchronisation, hors de React : un seul envoi à la fois, regroupé.
-let minuterie: ReturnType<typeof setTimeout> | null = null;
-let enVol = false;
-let dernierEtat: EtatSynchro = 'en-cours';
-const abonnes = new Set<(s: EtatSynchro, notes: EtatCompromis | null) => void>();
-
-function annoncer(s: EtatSynchro, notes: EtatCompromis | null = null) {
-  dernierEtat = s;
-  for (const f of abonnes) f(s, notes);
-}
-
-export function planifierSynchro(delai = 0) {
-  if (minuterie) clearTimeout(minuterie);
-  minuterie = setTimeout(() => void synchroniserNotes(), delai);
-}
-
-export async function synchroniserNotes(): Promise<void> {
-  const r = lireReglages();
-  if (estModeDemo(r)) return annoncer('demo');
-  if (enVol) return planifierSynchro(1000);
-  enVol = true;
-  annoncer('en-cours');
-  try {
-    const envoye = lireCompromis();
-    const rep = await appelerPost<{ ok: true; notes: EtatNotes }>(r.urlScript, {
-      action: 'notes',
-      jeton: r.jeton,
-      cle: CLE_NOTES,
-      notes: envoye,
-    });
-    // Ce qui a été saisi pendant l'envoi est gardé : on refusionne avec l'état local du moment.
-    const local = lireCompromis();
-    const fusion = fusionnerNotes(local, normaliserNotes(rep.notes));
-    const change = !memesNotes(fusion, local);
-    if (change) enregistrerCompromis(fusion);
-    annoncer('ok', change ? fusion : null);
-    if (!memesNotes(local, envoye)) planifierSynchro(800);
-  } catch (e) {
-    const code = e instanceof ErreurScript ? e.code : '';
-    annoncer(code === 'reseau' ? 'hors-ligne' : code === 'action_inconnue' ? 'script-ancien' : 'erreur');
-  } finally {
-    enVol = false;
-  }
-}
-
-/**
- * État des notes et synchronisation : envoi à l'ouverture, après chaque modification
- * (regroupées), toutes les 30 s, au retour du réseau et quand l'application revient au premier plan.
- */
-export function useNotesCompromis() {
-  const [etat, setEtat] = useState<EtatCompromis>(lireCompromis);
-  const [synchro, setSynchro] = useState<EtatSynchro>(() =>
-    estModeDemo(lireReglages()) ? 'demo' : dernierEtat,
-  );
-
-  useEffect(() => {
-    const abonne = (s: EtatSynchro, notes: EtatCompromis | null) => {
-      setSynchro(s);
-      if (notes) setEtat(notes);
-    };
-    abonnes.add(abonne);
-    planifierSynchro(0);
-    const periodique = setInterval(() => planifierSynchro(0), 30_000);
-    const reveil = () => {
-      if (document.visibilityState === 'visible') planifierSynchro(0);
-    };
-    window.addEventListener('online', reveil);
-    document.addEventListener('visibilitychange', reveil);
-    return () => {
-      abonnes.delete(abonne);
-      clearInterval(periodique);
-      window.removeEventListener('online', reveil);
-      document.removeEventListener('visibilitychange', reveil);
-    };
-  }, []);
-
-  const maj = (e: EtatCompromis) => {
-    setEtat(e);
-    enregistrerCompromis(e);
-    planifierSynchro(1200);
-  };
-
-  return { etat, maj, synchro, synchroniser: () => planifierSynchro(0) };
-}
-
-/** Texte prêt à copier ou partager (questions, cases cochées, réponses notées). */
-export function versTexte(e: EtatCompromis): string {
-  const lignes: string[] = ['Compromis de vente : questions et réponses', ''];
-  const ligne = (id: string, question: string) => {
-    const r = e.reponses[id];
-    lignes.push(`${r?.fait ? '[x]' : '[ ]'} ${question}`);
-    if (r?.note.trim()) lignes.push(`    → ${r.note.trim()}`);
-  };
-  for (const rub of RUBRIQUES_COMPROMIS) {
-    lignes.push(rub.titre.toUpperCase());
-    for (const p of rub.points) ligne(p.id, p.question);
-    lignes.push('');
-  }
-  const perso = e.perso.filter((p) => !p.supprime);
-  if (perso.length) {
-    lignes.push('NOS QUESTIONS');
-    for (const p of perso) ligne(p.id, p.question);
-  }
-  return lignes.join('\n').trimEnd();
-}
+export const CLE_COMPROMIS = 'compromis';
+export type EtatCompromis = EtatQuestions;
+export const lireCompromis = () => lireNotes(CLE_COMPROMIS);
+export const enregistrerCompromis = (e: EtatCompromis) => enregistrerNotes(CLE_COMPROMIS, e);
+export const useNotesCompromis = () => useNotes(CLE_COMPROMIS);
+export const versTexte = (e: EtatCompromis) =>
+  versTexteNotes('Compromis de vente : questions et réponses', RUBRIQUES_COMPROMIS, e);

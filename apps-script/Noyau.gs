@@ -1922,7 +1922,10 @@ var Noyau = (function(exports) {
 		};
 	}
 	// src/noyau/notes.ts
-	var CLES_NOTES = ["compromis"];
+	/** Nom de liste accepté par le script (devient le nom du fichier JSON dans Drive). */
+	function cleNotesValide(cle) {
+		return typeof cle === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(cle);
+	}
 	var DOSSIER_NOTES = "notes";
 	/** Taille maximale acceptée par le script (texte JSON). */
 	var TAILLE_MAX_NOTES = 2e5;
@@ -2005,7 +2008,6 @@ var Noyau = (function(exports) {
 	}
 	exports.CATEGORIES_MEDIAS = CATEGORIES_MEDIAS;
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
-	exports.CLES_NOTES = CLES_NOTES;
 	exports.COLONNE_DATE = COLONNE_DATE;
 	exports.DOSSIER_APPLICATION = DOSSIER_APPLICATION;
 	exports.DOSSIER_MEDIAS = DOSSIER_MEDIAS;
@@ -2035,6 +2037,7 @@ var Noyau = (function(exports) {
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
 	exports.categorie = categorie;
+	exports.cleNotesValide = cleNotesValide;
 	exports.colonneLibelles = colonneLibelles;
 	exports.commencePar = commencePar;
 	exports.comparerEcheances = comparerEcheances;

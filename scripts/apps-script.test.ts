@@ -1125,7 +1125,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.5.0');
+      expect(d.version).toBe('1.6.0');
       expect(d.medias.dossiers).toEqual({ 'photos-avant': false, 'photos-travaux': false, '3d': false });
       expect(s.drive.creations()).toBe(0); // le diagnostic ne crée rien
       preparer();
@@ -1201,6 +1201,9 @@ describe('script Apps Script', () => {
 
     it('refuse une clé inconnue et sans jeton', () => {
       expect(envoyer({}, '../autre').erreur).toBe('cle_inconnue');
+      expect(envoyer({}, 'Courtier.json').erreur).toBe('cle_inconnue');
+      expect(envoyer({}, 'courtier').ok).toBe(true);
+      expect([...s.drive.elements.values()].some((e) => e.name === 'courtier.json')).toBe(true);
       expect(s.post({ action: 'notes', cle: 'compromis', notes: {} }).erreur).toBe('jeton_invalide');
     });
   });

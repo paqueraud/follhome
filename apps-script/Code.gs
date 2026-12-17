@@ -19,7 +19,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.5.0';
+var VERSION_SCRIPT = '1.6.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -1046,7 +1046,7 @@ function fichierNotes_(dossier, nom) {
  */
 function notes_(corps) {
   var cle = String(corps.cle || '');
-  if (Noyau.CLES_NOTES.indexOf(cle) < 0) throw erreur_('cle_inconnue');
+  if (!Noyau.cleNotesValide(cle)) throw erreur_('cle_inconnue');
   var recues = Noyau.normaliserNotes(corps.notes);
   if (JSON.stringify(recues).length > Noyau.TAILLE_MAX_NOTES) throw erreur_('notes_trop_grosses');
 
