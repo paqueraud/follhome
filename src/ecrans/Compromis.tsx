@@ -3,11 +3,11 @@
 import { useState } from 'react';
 import { BarreProgression, TitreEcran } from '../composants/Base.tsx';
 import {
-  enregistrerCompromis,
-  lireCompromis,
   RUBRIQUES_COMPROMIS,
+  useNotesCompromis,
   versTexte,
   type EtatCompromis,
+  type EtatSynchro,
   type PointCompromis,
 } from '../data/compromis.ts';
 
@@ -31,7 +31,8 @@ function Question({
   supprimer?: () => void;
 }) {
   const r = etat.reponses[p.id] ?? { fait: false, note: '' };
-  const [noteOuverte, setNoteOuverte] = useState(r.note !== '');
+  const [ouverte, setNoteOuverte] = useState(false);
+  const noteOuverte = ouverte || r.note !== '';
   return (
     <li
       className={`rounded-2xl p-3 ring-1 ${
@@ -99,25 +100,47 @@ function Question({
   );
 }
 
+const TEXTE_SYNCHRO: Record<EtatSynchro, string> = {
+  demo: 'démonstration : gardé sur cet appareil',
+  'en-cours': 'synchronisation…',
+  ok: 'synchronisé ✓',
+  'hors-ligne': 'hors ligne : envoi au retour du réseau',
+  'script-ancien': 'script à mettre à jour (1.5.0)',
+  erreur: 'synchronisation impossible',
+};
+
+function Synchro({ etat, relancer }: { etat: EtatSynchro; relancer: () => void }) {
+  const probleme = etat === 'hors-ligne' || etat === 'script-ancien' || etat === 'erreur';
+  return (
+    <button
+      type="button"
+      onClick={relancer}
+      disabled={etat === 'demo' || etat === 'en-cours'}
+      className={`min-h-9 text-right text-xs ${
+        probleme ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'
+      }`}
+      aria-live="polite"
+    >
+      {TEXTE_SYNCHRO[etat]}
+    </button>
+  );
+}
+
 export default function Compromis() {
-  const [etat, setEtat] = useState<EtatCompromis>(lireCompromis);
+  const { etat, maj, synchro, synchroniser } = useNotesCompromis();
   const [filtre, setFiltre] = useState<Filtre>('tout');
   const [nouvelle, setNouvelle] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [confirmerRaz, setConfirmerRaz] = useState(false);
 
-  const maj = (e: EtatCompromis) => {
-    setEtat(e);
-    enregistrerCompromis(e);
-  };
   const changer = (id: string, modif: { fait?: boolean; note?: string }) => {
     const avant = etat.reponses[id] ?? { fait: false, note: '' };
-    maj({ ...etat, reponses: { ...etat.reponses, [id]: { ...avant, ...modif } } });
+    maj({ ...etat, reponses: { ...etat.reponses, [id]: { ...avant, ...modif, modifieLe: Date.now() } } });
   };
 
   const tous: PointCompromis[] = [
     ...RUBRIQUES_COMPROMIS.flatMap((r) => r.points),
-    ...etat.perso.map((p) => ({ id: p.id, question: p.question, detail: '' })),
+    ...etat.perso.filter((p) => !p.supprime).map((p) => ({ id: p.id, question: p.question, detail: '' })),
   ];
   const faits = tous.filter((p) => etat.reponses[p.id]?.fait).length;
   const garder = (p: PointCompromis) =>
@@ -126,7 +149,10 @@ export default function Compromis() {
   const ajouter = () => {
     const q = nouvelle.trim();
     if (!q) return;
-    maj({ ...etat, perso: [...etat.perso, { id: `perso-${Date.now()}`, question: q }] });
+    maj({
+      ...etat,
+      perso: [...etat.perso, { id: `perso-${Date.now()}`, question: q, modifieLe: Date.now() }],
+    });
     setNouvelle('');
   };
 
@@ -144,7 +170,9 @@ export default function Compromis() {
     }
   };
 
-  const persoVisibles = etat.perso.filter((p) => garder({ id: p.id, question: p.question, detail: '' }));
+  const persoVisibles = etat.perso.filter(
+    (p) => !p.supprime && garder({ id: p.id, question: p.question, detail: '' }),
+  );
 
   return (
     <div className="space-y-4">
@@ -157,7 +185,7 @@ export default function Compromis() {
           <span className="font-semibold">
             {faits} / {tous.length} vérifiés
           </span>
-          <span className="text-slate-600 dark:text-slate-400">réponses gardées sur ce téléphone</span>
+          <Synchro etat={synchro} relancer={synchroniser} />
         </div>
         <BarreProgression part={tous.length ? faits / tous.length : 0} libelle="Questions vérifiées" />
         <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Filtrer">
@@ -214,9 +242,13 @@ export default function Compromis() {
                 etat={etat}
                 changer={changer}
                 supprimer={() => {
-                  const reponses = { ...etat.reponses };
-                  delete reponses[p.id];
-                  maj({ perso: etat.perso.filter((x) => x.id !== p.id), reponses });
+                  const t = Date.now();
+                  maj({
+                    ...etat,
+                    perso: etat.perso.map((x) =>
+                      x.id === p.id ? { ...x, supprime: true, modifieLe: t } : x,
+                    ),
+                  });
                 }}
               />
             ))}
@@ -271,7 +303,13 @@ export default function Compromis() {
             <button
               type="button"
               onClick={() => {
-                maj({ reponses: {}, perso: [] });
+                const t = Date.now();
+                maj({
+                  reponses: Object.fromEntries(
+                    Object.keys(etat.reponses).map((id) => [id, { fait: false, note: '', modifieLe: t }]),
+                  ),
+                  perso: etat.perso.map((x) => ({ ...x, supprime: true, modifieLe: t })),
+                });
                 setConfirmerRaz(false);
               }}
               className="min-h-11 flex-1 rounded-xl bg-red-700 font-semibold text-white"

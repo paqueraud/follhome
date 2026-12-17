@@ -212,6 +212,27 @@ function fauxDrive() {
         creations++;
         return dossier(ajouter({ name: nom, parents: [id], dossier: true, mimeType: DOSSIER }));
       },
+      getFilesByName: (nom: string) =>
+        iterateur(
+          enfants(id)
+            .filter((x) => !x.dossier && x.name === nom)
+            .map((x) => fichierTexte(x.id)),
+        ),
+      createFile: (nom: string, texte: string, mime: string) =>
+        fichierTexte(
+          ajouter({ name: nom, parents: [id], mimeType: mime, contenu: new TextEncoder().encode(texte) }),
+        ),
+    };
+  };
+  const fichierTexte = (id: string) => {
+    const e = elements.get(id)!;
+    return {
+      getId: () => id,
+      isTrashed: () => e.trashed,
+      getBlob: () => ({ getDataAsString: () => new TextDecoder().decode(e.contenu) }),
+      setContent: (texte: string) => {
+        e.contenu = new TextEncoder().encode(texte);
+      },
     };
   };
   const DriveApp = {
@@ -1104,7 +1125,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.4.0');
+      expect(d.version).toBe('1.5.0');
       expect(d.medias.dossiers).toEqual({ 'photos-avant': false, 'photos-travaux': false, '3d': false });
       expect(s.drive.creations()).toBe(0); // le diagnostic ne crée rien
       preparer();
@@ -1149,6 +1170,38 @@ describe('script Apps Script', () => {
       const tout = [...s.textes, ...s.journal].join('\n');
       expect(s.textes.length).toBeGreaterThan(4);
       for (const secret of ['SESSION-SECRETE', 'upload_id', OAUTH, JETON]) expect(tout).not.toContain(secret);
+    });
+  });
+
+  describe('notes partagées entre appareils', () => {
+    const envoyer = (notes: unknown, cle = 'compromis') =>
+      s.post({ action: 'notes', jeton: JETON, cle, notes });
+
+    it('fusionne les notes du PC et du téléphone dans follhome/notes/compromis.json', () => {
+      const pc = envoyer({ reponses: { a: { fait: true, note: 'Taux plafond', modifieLe: 10 } }, perso: [] });
+      expect(pc.ok).toBe(true);
+      const tel = envoyer({
+        reponses: { b: { fait: true, note: '', modifieLe: 20 } },
+        perso: [{ id: 'p1', question: 'Clés ?', modifieLe: 30 }],
+      });
+      expect(tel.notes.reponses).toEqual({
+        a: { fait: true, note: 'Taux plafond', modifieLe: 10 },
+        b: { fait: true, note: '', modifieLe: 20 },
+      });
+      expect(tel.notes.perso).toEqual([{ id: 'p1', question: 'Clés ?', modifieLe: 30 }]);
+      const fichiers = [...s.drive.elements.values()].filter((e) => e.name === 'compromis.json');
+      expect(fichiers).toHaveLength(1);
+      const dossier = s.drive.elements.get(fichiers[0]!.parents[0]!)!;
+      expect(dossier.name).toBe('notes');
+      expect(s.drive.elements.get(dossier.parents[0]!)!.name).toBe('follhome');
+      // La version la plus récente l'emporte ; une vieille saisie n'écrase rien.
+      const r = envoyer({ reponses: { a: { fait: false, note: '', modifieLe: 5 } }, perso: [] });
+      expect(r.notes.reponses.a.note).toBe('Taux plafond');
+    });
+
+    it('refuse une clé inconnue et sans jeton', () => {
+      expect(envoyer({}, '../autre').erreur).toBe('cle_inconnue');
+      expect(s.post({ action: 'notes', cle: 'compromis', notes: {} }).erreur).toBe('jeton_invalide');
     });
   });
 });

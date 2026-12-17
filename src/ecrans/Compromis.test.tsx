@@ -1,9 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.tsx';
-import { lireCompromis, RUBRIQUES_COMPROMIS, versTexte } from '../data/compromis.ts';
+import { enregistrerCompromis, lireCompromis, RUBRIQUES_COMPROMIS, versTexte } from '../data/compromis.ts';
+import { enregistrerReglages, REGLAGES_VIDES } from '../data/reglages.ts';
 
 function afficher() {
   return render(
@@ -16,6 +17,7 @@ function afficher() {
 }
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
 
 describe('signature du compromis', () => {
   it('a des identifiants uniques', () => {
@@ -35,7 +37,7 @@ describe('signature du compromis', () => {
       target: { value: 'Taux plafond retenu' },
     });
     unmount();
-    expect(lireCompromis().reponses[q.id]).toEqual({ fait: true, note: 'Taux plafond retenu' });
+    expect(lireCompromis().reponses[q.id]).toMatchObject({ fait: true, note: 'Taux plafond retenu' });
     afficher();
     expect(screen.getByDisplayValue('Taux plafond retenu')).toBeInTheDocument();
   });
@@ -51,5 +53,42 @@ describe('signature du compromis', () => {
     fireEvent.click(screen.getByRole('button', { name: 'À poser' }));
     expect(screen.queryByText('Date de remise des clés ?')).not.toBeInTheDocument();
     expect(versTexte(lireCompromis())).toContain('[x] Date de remise des clés ?');
+  });
+
+  it('synchronise avec le script : envoie les notes locales et reçoit celles de l’autre appareil', async () => {
+    enregistrerReglages({
+      ...REGLAGES_VIDES,
+      urlScript: 'https://script.google.com/macros/s/' + 'test-identifiant-fictif' + '/exec',
+      jeton: 'j',
+    });
+    const q1 = RUBRIQUES_COMPROMIS[0]!.points[0]!;
+    const q2 = RUBRIQUES_COMPROMIS[1]!.points[0]!;
+    enregistrerCompromis({ reponses: { [q1.id]: { fait: true, note: 'Saisi sur le PC' } }, perso: [] });
+    const envois: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, o?: RequestInit) => {
+        const corps = JSON.parse(String(o?.body)) as { notes: { reponses: Record<string, unknown> } };
+        envois.push(corps);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            notes: {
+              reponses: {
+                ...corps.notes.reponses,
+                [q2.id]: { fait: true, note: 'Vu sur le téléphone', modifieLe: 5 },
+              },
+              perso: [],
+            },
+          }),
+        );
+      }),
+    );
+    afficher();
+    expect(await screen.findByText('synchronisé ✓')).toBeInTheDocument();
+    expect(envois[0]).toMatchObject({ action: 'notes', cle: 'compromis' });
+    expect(screen.getByDisplayValue('Vu sur le téléphone')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Saisi sur le PC')).toBeInTheDocument();
+    expect(lireCompromis().reponses[q2.id]?.note).toBe('Vu sur le téléphone');
   });
 });

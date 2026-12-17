@@ -19,7 +19,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.4.0';
+var VERSION_SCRIPT = '1.5.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -55,6 +55,7 @@ function doPost(e) {
     if (corps.action === 'televerserDebut') return televerserDebut_(corps);
     if (corps.action === 'televerserMorceau') return televerserMorceau_(corps);
     if (corps.action === 'corbeille') return corbeille_(corps);
+    if (corps.action === 'notes') return notes_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -1017,6 +1018,62 @@ function corbeille_(corps) {
 }
 
 /** Rubrique « medias » du diagnostic : dossiers trouvés et nombre de fichiers, sans identifiant. */
+// ---------------------------------------------------------------------------
+// Notes partagées entre appareils (questions du compromis…) : follhome/notes/<cle>.json
+// ---------------------------------------------------------------------------
+
+/** Dossier follhome/notes, mémorisé dans la propriété DOSSIER_NOTES (à appeler sous verrou). */
+function dossierNotes_() {
+  var d = ouvrirDossier_(propriete_('DOSSIER_NOTES'));
+  if (d) return d;
+  d = sousDossier_(sousDossier_(dossierClasseurs_(), Noyau.DOSSIER_APPLICATION), Noyau.DOSSIER_NOTES);
+  PropertiesService.getScriptProperties().setProperty('DOSSIER_NOTES', d.getId());
+  return d;
+}
+
+function fichierNotes_(dossier, nom) {
+  var it = dossier.getFilesByName(nom);
+  while (it.hasNext()) {
+    var f = it.next();
+    if (!f.isTrashed()) return f;
+  }
+  return null;
+}
+
+/**
+ * Fusionne les notes envoyées par un appareil avec celles gardées dans Drive, enregistre
+ * le résultat et le renvoie : chaque appareil repart ainsi de l'état commun.
+ */
+function notes_(corps) {
+  var cle = String(corps.cle || '');
+  if (Noyau.CLES_NOTES.indexOf(cle) < 0) throw erreur_('cle_inconnue');
+  var recues = Noyau.normaliserNotes(corps.notes);
+  if (JSON.stringify(recues).length > Noyau.TAILLE_MAX_NOTES) throw erreur_('notes_trop_grosses');
+
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var dossier = dossierNotes_();
+    var nom = cle + '.json';
+    var fichier = fichierNotes_(dossier, nom);
+    var gardees = Noyau.notesVides();
+    if (fichier) {
+      try {
+        gardees = Noyau.normaliserNotes(JSON.parse(fichier.getBlob().getDataAsString()));
+      } catch (x) {
+        // Fichier abîmé : on le remplace par la fusion, sans perdre ce que l'appareil envoie.
+      }
+    }
+    var fusion = Noyau.fusionnerNotes(gardees, recues);
+    var texte = JSON.stringify(fusion);
+    if (!fichier) dossier.createFile(nom, texte, 'application/json');
+    else if (!Noyau.memesNotes(gardees, fusion)) fichier.setContent(texte);
+    return { ok: true, notes: fusion };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
 function diagnosticMedias_() {
   var r = { dossiers: {}, fichiers: {} };
   try {

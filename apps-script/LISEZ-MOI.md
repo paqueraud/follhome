@@ -167,3 +167,13 @@ En cas de doute (lien de configuration envoyé au mauvais endroit, téléphone p
 | Photos : « fichier_interdit »                      | Le fichier n'est pas directement dans un des trois dossiers `follhome/medias/…`, ou son extension n'est pas acceptée.                                    |
 | Photos : « action_inconnue » ou page d'erreur      | Script pas mis à jour en 1.4.0 ou `initialiserMedias` pas lancé : voir « Photos et 3D ».                                                                 |
 | Données anciennes après une modification à la main | Le script garde les lectures 5 minutes en cache : patientez, puis **Actualiser**.                                                                        |
+
+## Notes partagées entre appareils (version 1.5.0)
+
+Les coches et les réponses de l'écran « Compromis » sont synchronisées entre le téléphone et le PC.
+Le script les garde dans Google Drive, dans `follhome/notes/compromis.json` (à côté des classeurs,
+jamais partagé par lien), et fusionne ce que chaque appareil envoie : pour chaque question, la
+modification la plus récente l'emporte, et rien de ce qui a été saisi avant la mise à jour n'est perdu.
+
+Mise à jour : recopier `Code.gs` et `Noyau.gs`, puis « Déployer → Gérer les déploiements → Modifier →
+Nouvelle version ». Aucune nouvelle autorisation n'est nécessaire (l'accès à Drive date de la version 1.4.0).

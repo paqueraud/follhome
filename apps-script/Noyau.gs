@@ -572,7 +572,7 @@ var Noyau = (function(exports) {
 	}
 	var v = (l, cle) => l.valeurs[cle] ?? null;
 	var texte = (l, cle) => enTexte(v(l, cle));
-	var nombre = (l, cle) => enNombre(v(l, cle));
+	var nombre$1 = (l, cle) => enNombre(v(l, cle));
 	var date = (l, cle) => enDate(v(l, cle));
 	/** Un contrôle de cohérence vide ou « OK » n'est pas un avertissement. */
 	function avertissementCoherence(c) {
@@ -619,7 +619,7 @@ var Noyau = (function(exports) {
 				commentFaire: p ? texte(p, "commentFaire") : null,
 				impact: p ? texte(p, "impact") : null,
 				repere: p ? texte(p, "repere") : null,
-				decalage: p ? nombre(p, "decalage") : null
+				decalage: p ? nombre$1(p, "decalage") : null
 			};
 		});
 	}
@@ -667,12 +667,12 @@ var Noyau = (function(exports) {
 	}
 	function lireEcheancier(t) {
 		if (!t) return [];
-		return t.lignes.filter((l) => date(l, "date") !== null || nombre(l, "capitalRestant") !== null).map((l) => ({
+		return t.lignes.filter((l) => date(l, "date") !== null || nombre$1(l, "capitalRestant") !== null).map((l) => ({
 			n: enNumero(v(l, "n")),
 			date: date(l, "date"),
 			phase: texte(l, "phase"),
-			totalDecaisse: nombre(l, "totalDecaisse"),
-			capitalRestant: nombre(l, "capitalRestant"),
+			totalDecaisse: nombre$1(l, "totalDecaisse"),
+			capitalRestant: nombre$1(l, "capitalRestant"),
 			detail: l.autres
 		}));
 	}
@@ -691,16 +691,16 @@ var Noyau = (function(exports) {
 				ligne: l.ligne,
 				lot,
 				genre: genreLot(lot),
-				enveloppe: nombre(l, "enveloppe"),
-				chiffrage: nombre(l, "chiffrage"),
-				ecartChiffrage: nombre(l, "ecartChiffrage"),
-				devis: nombre(l, "devis"),
-				ecartDevis: nombre(l, "ecartDevis"),
-				facture: nombre(l, "facture"),
-				paye: nombre(l, "paye"),
-				postes: nombre(l, "postes"),
-				postesTermines: nombre(l, "postesTermines"),
-				avancement: nombre(l, "avancement")
+				enveloppe: nombre$1(l, "enveloppe"),
+				chiffrage: nombre$1(l, "chiffrage"),
+				ecartChiffrage: nombre$1(l, "ecartChiffrage"),
+				devis: nombre$1(l, "devis"),
+				ecartDevis: nombre$1(l, "ecartDevis"),
+				facture: nombre$1(l, "facture"),
+				paye: nombre$1(l, "paye"),
+				postes: nombre$1(l, "postes"),
+				postesTermines: nombre$1(l, "postesTermines"),
+				avancement: nombre$1(l, "avancement")
 			};
 		});
 	}
@@ -725,17 +725,17 @@ var Noyau = (function(exports) {
 				ligne: l.ligne,
 				lot: texte(l, "lot") ?? "",
 				poste: texte(l, "poste") ?? "",
-				quantite: nombre(l, "quantite"),
+				quantite: nombre$1(l, "quantite"),
 				unite: texte(l, "unite"),
-				totalTtc: nombre(l, "totalTtc"),
+				totalTtc: nombre$1(l, "totalTtc"),
 				metier: texte(l, "metier"),
 				hypothese: texte(l, "hypothese"),
 				statut: enStatutTravaux(v(l, "statut")),
 				statutBrut: texteStatut(v(l, "statut")),
 				entreprise: texte(l, "entreprise"),
-				devis: nombre(l, "devis"),
-				facture: nombre(l, "facture"),
-				paye: nombre(l, "paye"),
+				devis: nombre$1(l, "devis"),
+				facture: nombre$1(l, "facture"),
+				paye: nombre$1(l, "paye"),
 				datePrevue: date(l, "datePrevue"),
 				notes: texte(l, "notes"),
 				chiffrage
@@ -1921,11 +1921,95 @@ var Noyau = (function(exports) {
 			fin: f
 		};
 	}
+	// src/noyau/notes.ts
+	var CLES_NOTES = ["compromis"];
+	var DOSSIER_NOTES = "notes";
+	/** Taille maximale acceptée par le script (texte JSON). */
+	var TAILLE_MAX_NOTES = 2e5;
+	function notesVides() {
+		return {
+			reponses: {},
+			perso: []
+		};
+	}
+	function nombre(v) {
+		return typeof v === "number" && Number.isFinite(v) ? v : 0;
+	}
+	/** Remet en forme des notes reçues (fichier, appareil) ; ignore tout ce qui est mal formé. */
+	function normaliserNotes(brut) {
+		const e = notesVides();
+		if (!brut || typeof brut !== "object") return e;
+		const b = brut;
+		if (b.reponses && typeof b.reponses === "object") for (const [id, r] of Object.entries(b.reponses)) {
+			if (!r || typeof r !== "object" || id.length > 100) continue;
+			const x = r;
+			const rep = {
+				fait: x.fait === true,
+				note: typeof x.note === "string" ? x.note.slice(0, 5e3) : ""
+			};
+			if (nombre(x.modifieLe)) rep.modifieLe = nombre(x.modifieLe);
+			e.reponses[id] = rep;
+		}
+		if (Array.isArray(b.perso)) for (const q of b.perso) {
+			if (!q || typeof q !== "object") continue;
+			const x = q;
+			if (typeof x.id !== "string" || typeof x.question !== "string" || x.id.length > 100) continue;
+			const qn = {
+				id: x.id,
+				question: x.question.slice(0, 1e3)
+			};
+			if (nombre(x.modifieLe)) qn.modifieLe = nombre(x.modifieLe);
+			if (x.supprime === true) qn.supprime = true;
+			e.perso.push(qn);
+		}
+		return e;
+	}
+	/**
+	* Fusionne deux états. À date égale (ou sans date), on garde l'élément le plus « riche »
+	* (coché ou annoté) pour ne jamais perdre une saisie faite avant la synchronisation.
+	*/
+	function fusionnerNotes(a, b) {
+		const reponses = { ...a.reponses };
+		for (const [id, rb] of Object.entries(b.reponses)) {
+			const ra = reponses[id];
+			if (!ra) {
+				reponses[id] = rb;
+				continue;
+			}
+			const da = nombre(ra.modifieLe);
+			const db = nombre(rb.modifieLe);
+			if (db > da) reponses[id] = rb;
+			else if (db === da) {
+				const poids = (r) => (r.fait ? 1 : 0) + r.note.length;
+				if (poids(rb) > poids(ra)) reponses[id] = rb;
+			}
+		}
+		const perso = /* @__PURE__ */ new Map();
+		for (const q of [...a.perso, ...b.perso]) {
+			const autre = perso.get(q.id);
+			if (!autre) perso.set(q.id, q);
+			else {
+				const da = nombre(autre.modifieLe);
+				const dq = nombre(q.modifieLe);
+				if (dq > da || dq === da && q.supprime && !autre.supprime) perso.set(q.id, q);
+			}
+		}
+		return {
+			reponses,
+			perso: [...perso.values()].sort((x, y) => nombre(x.modifieLe) - nombre(y.modifieLe))
+		};
+	}
+	/** Deux états identiques (pour éviter des écritures inutiles). */
+	function memesNotes(a, b) {
+		return JSON.stringify(fusionnerNotes(a, notesVides())) === JSON.stringify(fusionnerNotes(b, notesVides()));
+	}
 	exports.CATEGORIES_MEDIAS = CATEGORIES_MEDIAS;
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
+	exports.CLES_NOTES = CLES_NOTES;
 	exports.COLONNE_DATE = COLONNE_DATE;
 	exports.DOSSIER_APPLICATION = DOSSIER_APPLICATION;
 	exports.DOSSIER_MEDIAS = DOSSIER_MEDIAS;
+	exports.DOSSIER_NOTES = DOSSIER_NOTES;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
@@ -1938,6 +2022,7 @@ var Noyau = (function(exports) {
 	exports.STATUTS = STATUTS;
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
 	exports.TABLEAU_AJOUT = TABLEAU_AJOUT;
+	exports.TAILLE_MAX_NOTES = TAILLE_MAX_NOTES;
 	exports.TAILLE_MORCEAU = TAILLE_MORCEAU;
 	exports.TITRE_DATES_CLES = TITRE_DATES_CLES;
 	exports.afficherValeur = afficherValeur;
@@ -1983,6 +2068,7 @@ var Noyau = (function(exports) {
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
 	exports.formuleRepere = formuleRepere;
+	exports.fusionnerNotes = fusionnerNotes;
 	exports.genreEntree = genreEntree;
 	exports.genreValeur = genreValeur;
 	exports.groupeRappel = groupeRappel;
@@ -1994,12 +2080,15 @@ var Noyau = (function(exports) {
 	exports.lireTableau = lireTableau;
 	exports.lireTableauNomme = lireTableauNomme;
 	exports.memeLibelle = memeLibelle;
+	exports.memesNotes = memesNotes;
 	exports.mimePour = mimePour;
 	exports.morceaux = morceaux;
 	exports.niveauPourEcart = niveauPourEcart;
 	exports.nomFerie = nomFerie;
 	exports.nomPropre = nomPropre;
 	exports.normaliser = normaliser;
+	exports.normaliserNotes = normaliserNotes;
+	exports.notesVides = notesVides;
 	exports.paques = paques;
 	exports.positionInsertion = positionInsertion;
 	exports.positionPlanification = positionPlanification;
