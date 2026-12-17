@@ -143,3 +143,9 @@ export const IconeCube = (p: Props) => (
     <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
   </Base>
 );
+export const IconeSignature = (p: Props) => (
+  <Base {...p}>
+    <path d="M14.5 4.5l5 5L9 20H4v-5z" />
+    <path d="M12.5 6.5l5 5" />
+  </Base>
+);

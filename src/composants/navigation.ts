@@ -12,6 +12,7 @@ import {
   IconeLoupe,
   IconeOutils,
   IconePhoto,
+  IconeSignature,
   IconePlus,
   IconeReglages,
 } from './Icones.tsx';
@@ -33,6 +34,7 @@ export const NAV_PRINCIPALE: EntreeNav[] = [
 
 /** Les écrans rangés dans « Plus » (et listés directement dans le menu latéral). */
 export const NAV_SECONDAIRE: EntreeNav[] = [
+  { chemin: '/compromis', libelle: 'Compromis', Icone: IconeSignature },
   { chemin: '/echeances', libelle: 'Échéances', Icone: IconeCalendrier },
   { chemin: '/vigilance', libelle: 'Vigilance', Icone: IconeBouclier },
   { chemin: '/finances', libelle: 'Finances', Icone: IconeEuro },
