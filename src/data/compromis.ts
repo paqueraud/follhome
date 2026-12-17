@@ -97,7 +97,7 @@ export const RUBRIQUES_COMPROMIS: RubriqueCompromis[] = [
         essentiel: true,
         question: 'Quel dépôt de garantie verser, à qui, quand, et peut-on le réduire ?',
         detail:
-          'L’usage est de 5 à 10 % du prix, mais c’est négociable. Il est séquestré chez le notaire (jamais chez l’agence sans mandat) et s’impute sur le prix. Le versement n’est exigible qu’après le délai de rétractation.',
+          'L’usage est de 5 à 10 % du prix, mais c’est négociable. Il est séquestré chez le notaire (jamais chez l’agence sans mandat) et s’impute sur le prix. Signé chez un notaire, il peut être versé dès la signature ; en cas de rétractation, il est rendu sous 21 jours.',
       },
       {
         id: 'frais-acte',
