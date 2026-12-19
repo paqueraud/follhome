@@ -4,6 +4,7 @@
 // elle part ainsi dans un morceau séparé et ne s'exécute pas sous jsdom si elle est simulée.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DetailedHTMLProps, HTMLAttributes } from 'react';
+import { usePleinEcran } from './pleinEcran.ts';
 
 type AttributsModelViewer = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & {
   src?: string | undefined;
@@ -39,15 +40,6 @@ interface ElementModelViewer extends HTMLElement {
   fieldOfView?: string;
   resetTurntableRotation?: (theta?: number) => void;
   jumpCameraToGoal?: () => void;
-}
-
-/** Préfixes WebKit (Safari sur iPad) de l'API plein écran. */
-interface ElementPleinEcran extends HTMLElement {
-  webkitRequestFullscreen?: () => Promise<void> | void;
-}
-interface DocumentPleinEcran extends Document {
-  webkitFullscreenElement?: Element | null;
-  webkitExitFullscreen?: () => Promise<void> | void;
 }
 
 const ORBITE_INITIALE = '30deg 70deg 105%';
@@ -90,8 +82,7 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
   }, []);
   const [etat, setEtat] = useState<Etat>({ phase: 'chargement', pourcentage: 0 });
   const [rotation, setRotation] = useState(false);
-  const [pleinEcranNatif, setPleinEcranNatif] = useState(false);
-  const [pleinEcranSimule, setPleinEcranSimule] = useState(false);
+  const pe = usePleinEcran(cadre, { pivoter: false });
 
   // Chargement de la bibliothèque, puis branchement des événements.
   useEffect(() => {
@@ -143,31 +134,6 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
     };
   }, [source]);
 
-  // Suivi du plein écran natif (sortie par le geste système ou la touche Échap).
-  useEffect(() => {
-    const doc = document as DocumentPleinEcran;
-    const surChangement = () => {
-      const actuel = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
-      setPleinEcranNatif(actuel !== null && actuel === cadre.current);
-    };
-    document.addEventListener('fullscreenchange', surChangement);
-    document.addEventListener('webkitfullscreenchange', surChangement);
-    return () => {
-      document.removeEventListener('fullscreenchange', surChangement);
-      document.removeEventListener('webkitfullscreenchange', surChangement);
-    };
-  }, []);
-
-  // Le repli « plein écran simulé » se quitte aussi avec Échap.
-  useEffect(() => {
-    if (!pleinEcranSimule) return;
-    const surTouche = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPleinEcranSimule(false);
-    };
-    document.addEventListener('keydown', surTouche);
-    return () => document.removeEventListener('keydown', surTouche);
-  }, [pleinEcranSimule]);
-
   const recentrer = useCallback(() => {
     const mv = visionneuse.current;
     if (!mv) return;
@@ -178,40 +144,7 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
     mv.jumpCameraToGoal?.();
   }, []);
 
-  const basculerPleinEcran = useCallback(async () => {
-    const doc = document as DocumentPleinEcran;
-    if (pleinEcranSimule) {
-      setPleinEcranSimule(false);
-      return;
-    }
-    if (pleinEcranNatif) {
-      try {
-        if (doc.exitFullscreen) await doc.exitFullscreen();
-        else await doc.webkitExitFullscreen?.();
-      } catch {
-        setPleinEcranNatif(false);
-      }
-      return;
-    }
-    const el = cadre.current as ElementPleinEcran | null;
-    if (!el) return;
-    try {
-      if (doc.fullscreenEnabled && el.requestFullscreen) {
-        await el.requestFullscreen();
-        return;
-      }
-      if (el.webkitRequestFullscreen) {
-        await el.webkitRequestFullscreen();
-        return;
-      }
-    } catch {
-      // Refus du navigateur : on passe au repli.
-    }
-    // Repli (iPhone, navigateurs sans API plein écran) : le cadre occupe toute la fenêtre.
-    setPleinEcranSimule(true);
-  }, [pleinEcranNatif, pleinEcranSimule]);
-
-  const pleinEcran = pleinEcranNatif || pleinEcranSimule;
+  const pleinEcran = pe.actif;
   const hauteur = pleinEcran ? 'h-full' : 'h-[65vh] min-h-72 max-h-[44rem]';
   const bouton =
     'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-white/90 px-3 text-sm font-medium text-slate-800 shadow-sm ring-1 ring-slate-300 backdrop-blur hover:bg-white focus-visible:outline-2 focus-visible:outline-teal-600 disabled:opacity-50 dark:bg-slate-800/90 dark:text-slate-100 dark:ring-slate-600 dark:hover:bg-slate-700';
@@ -222,12 +155,9 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
       role="group"
       aria-label={`Maquette 3D : ${titre}`}
       className={`relative m-0 flex flex-col overflow-hidden bg-gradient-to-b from-slate-100 to-slate-300 dark:from-slate-800 dark:to-slate-950 ${
-        pleinEcranSimule
-          ? 'fixed inset-0 z-50'
-          : pleinEcranNatif
-            ? 'h-full w-full'
-            : 'rounded-2xl ring-1 ring-slate-200 dark:ring-slate-800'
+        pleinEcran ? pe.classes : 'rounded-2xl ring-1 ring-slate-200 dark:ring-slate-800'
       }`}
+      style={pe.style}
     >
       {/* Tous les gestes dans la zone vont à la maquette : ni défilement, ni « tirer pour actualiser ». */}
       <div
@@ -309,11 +239,16 @@ function Visionneuse({ source, titre }: { source: Blob | string; titre: string }
             type="button"
             className={bouton}
             aria-pressed={pleinEcran}
-            onClick={() => void basculerPleinEcran()}
+            onClick={() => void pe.basculer()}
           >
             <span aria-hidden="true">⛶</span> {pleinEcran ? 'Quitter le plein écran' : 'Plein écran'}
           </button>
         </div>
+        {pe.tourner && (
+          <p className="px-1 text-xs font-medium text-teal-900 dark:text-teal-200">
+            Tournez le téléphone pour voir la maquette en paysage.
+          </p>
+        )}
         <p className="px-1 text-xs text-slate-600 dark:text-slate-400">
           Un doigt : tourner · Deux doigts : zoomer et déplacer
         </p>

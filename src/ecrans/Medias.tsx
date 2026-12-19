@@ -4,6 +4,7 @@ import { lazy, Suspense, useRef, useState, type ChangeEvent, type TouchEvent } f
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BarreProgression, Chargement, Erreur, TitreEcran } from '../composants/Base.tsx';
 import { date } from '../composants/format.ts';
+import { usePleinEcran } from '../composants/pleinEcran.ts';
 import { IconeAjout, IconeCube, IconePhoto } from '../composants/Icones.tsx';
 import {
   chargerFichier,
@@ -389,7 +390,7 @@ function Corbeille({ m, apres }: { m: Media; apres: () => void }) {
   );
 }
 
-function Photo({ m }: { m: Media }) {
+function Photo({ m, plein = false }: { m: Media; plein?: boolean }) {
   const [part, setPart] = useState(0);
   const complet = estAffichable(m);
   const q = useQuery({
@@ -400,13 +401,109 @@ function Photo({ m }: { m: Media }) {
   });
   if (q.data)
     return (
-      <img src={q.data} alt={m.nom} className="max-h-[70vh] w-full rounded-xl bg-slate-900 object-contain" />
+      <img
+        src={q.data}
+        alt={m.nom}
+        className={
+          plein
+            ? 'h-full w-full object-contain'
+            : 'max-h-[70vh] w-full rounded-xl bg-slate-900 object-contain'
+        }
+      />
     );
   if (q.isError) return <Erreur message={`Photo indisponible : ${q.error.message}`} />;
   return (
-    <div className="flex aspect-[4/3] flex-col items-center justify-center gap-3 rounded-xl bg-slate-100 p-6 dark:bg-slate-800">
+    <div
+      className={`flex flex-col items-center justify-center gap-3 p-6 ${
+        plein ? 'h-full w-full' : 'aspect-[4/3] rounded-xl bg-slate-100 dark:bg-slate-800'
+      }`}
+    >
       <Vignette m={m} className="max-h-48 w-full rounded-lg opacity-60" />
       {part > 0 && part < 1 && <BarreProgression part={part} libelle="Téléchargement de la photo" />}
+    </div>
+  );
+}
+
+const BOUTON_PLEIN =
+  'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-black/55 px-3 text-sm font-medium text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white disabled:opacity-30';
+
+/** Photo avec bouton plein écran paysage ; glisser à gauche ou à droite change de photo. */
+function VuePhoto({
+  m,
+  rang,
+  total,
+  aller,
+}: {
+  m: Media;
+  rang: number;
+  total: number;
+  aller: (k: number) => void;
+}) {
+  const cadre = useRef<HTMLDivElement>(null);
+  const pe = usePleinEcran(cadre, { pivoter: true });
+  const debut = useRef<{ x: number; y: number } | null>(null);
+  const toucher = {
+    onTouchStart: (e: TouchEvent) => {
+      const t = e.touches[0];
+      debut.current = t ? { x: t.clientX, y: t.clientY } : null;
+    },
+    onTouchEnd: (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      const d0 = debut.current;
+      debut.current = null;
+      if (!d0 || !t) return;
+      // Cadre pivoté d'un quart de tour : la gauche de l'image est en haut de l'écran.
+      const d = pe.pivote ? t.clientY - d0.y : t.clientX - d0.x;
+      if (Math.abs(d) > 60) aller(d < 0 ? rang + 1 : rang - 1);
+    },
+  };
+  return (
+    <div
+      ref={cadre}
+      role="group"
+      aria-label={`Photo : ${m.nom}`}
+      className={pe.actif ? `${pe.classes} bg-black` : 'relative'}
+      style={pe.style}
+      {...toucher}
+    >
+      <Photo m={m} plein={pe.actif} />
+      <div className="absolute top-2 right-2 flex gap-2">
+        <button
+          type="button"
+          className={BOUTON_PLEIN}
+          aria-pressed={pe.actif}
+          onClick={() => void pe.basculer()}
+        >
+          <span aria-hidden="true">{pe.actif ? '✕' : '⛶'}</span>
+          {pe.actif ? 'Quitter le plein écran' : 'Plein écran'}
+        </button>
+      </div>
+      {pe.actif && (
+        <>
+          <button
+            type="button"
+            className={`${BOUTON_PLEIN} absolute top-1/2 left-2 -translate-y-1/2 text-xl`}
+            disabled={rang <= 0}
+            onClick={() => aller(rang - 1)}
+            aria-label="Photo précédente"
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className={`${BOUTON_PLEIN} absolute top-1/2 right-2 -translate-y-1/2 text-xl`}
+            disabled={rang >= total - 1}
+            onClick={() => aller(rang + 1)}
+            aria-label="Photo suivante"
+          >
+            ›
+          </button>
+          <p className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-lg bg-black/55 px-2 py-1 text-xs text-white tabular-nums">
+            {rang + 1} / {total}
+            {pe.tourner ? ' · tournez le téléphone' : ''}
+          </p>
+        </>
+      )}
     </div>
   );
 }
@@ -446,7 +543,6 @@ export function FicheMedia() {
   const { categorie: idCat, id } = useParams();
   const naviguer = useNavigate();
   const { data, isPending, error } = useMedias();
-  const debutToucher = useRef<number | null>(null);
   const c = trouverCategorie(idCat);
   if (!c) return <Erreur message="Rubrique inconnue." />;
   if (!data) return isPending && !error ? <Chargement /> : <Erreur message={error?.message ?? ''} />;
@@ -459,19 +555,6 @@ export function FicheMedia() {
     const cible = liste[k];
     if (cible) naviguer(`/medias/${c.id}/${encodeURIComponent(cible.id)}`, { replace: true });
   };
-  const toucher = {
-    onTouchStart: (e: TouchEvent) => {
-      debutToucher.current = e.touches[0]?.clientX ?? null;
-    },
-    onTouchEnd: (e: TouchEvent) => {
-      const x = e.changedTouches[0]?.clientX;
-      if (debutToucher.current === null || x === undefined) return;
-      const d = x - debutToucher.current;
-      debutToucher.current = null;
-      if (Math.abs(d) > 60) aller(d < 0 ? i + 1 : i - 1);
-    },
-  };
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -486,9 +569,7 @@ export function FicheMedia() {
         </span>
       </div>
       {c.genre === 'photo' ? (
-        <div {...toucher}>
-          <Photo m={m} />
-        </div>
+        <VuePhoto m={m} rang={i} total={liste.length} aller={aller} />
       ) : (
         <Maquette m={m} />
       )}

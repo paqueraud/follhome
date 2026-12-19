@@ -146,4 +146,33 @@ describe('écran Photos et 3D (démonstration)', () => {
     expect(await screen.findByText('1 / 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mettre à la corbeille…' })).toBeInTheDocument();
   });
+  it('ouvre une photo en plein écran paysage, change de photo, puis revient', async () => {
+    // Téléphone tenu en portrait, sans API plein écran (cas de l'iPhone) : le cadre est pivoté.
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('portrait'), media: q }));
+    afficher('/medias');
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('link').some((a) => a.getAttribute('href')?.startsWith('/medias/photos-avant/')),
+      ).toBe(true),
+    );
+    const premier = screen
+      .getAllByRole('link')
+      .find((a) => a.getAttribute('href')?.startsWith('/medias/photos-avant/'))!;
+    fireEvent.click(premier);
+    const total = (await screen.findByText(/^1 \/ \d+$/)).textContent!.split(' / ')[1];
+    fireEvent.click(screen.getByRole('button', { name: /^Plein écran/ }));
+    const cadre = await screen.findByRole('group', { name: /^Photo :/ });
+    await waitFor(() => expect(cadre).toHaveClass('fixed', 'rotate-90'));
+    await waitFor(() => expect(document.body.style.overflow).toBe('hidden'));
+
+    // Glisser vers la gauche de l'image (vers le haut de l'écran, cadre pivoté) : photo suivante.
+    fireEvent.touchStart(cadre, { touches: [{ clientX: 100, clientY: 400 }] });
+    fireEvent.touchEnd(cadre, { changedTouches: [{ clientX: 100, clientY: 200 }] });
+    expect(await within(cadre).findByText(`2 / ${total}`)).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: /^Photo :/ })).toHaveClass('fixed');
+
+    fireEvent.click(screen.getByRole('button', { name: /Quitter le plein écran/ }));
+    await waitFor(() => expect(screen.getByRole('group', { name: /^Photo :/ })).not.toHaveClass('fixed'));
+    expect(document.body.style.overflow).toBe('');
+  });
 });
