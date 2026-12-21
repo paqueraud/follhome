@@ -158,6 +158,45 @@ describe('EditeurDessin', () => {
     });
   });
 
+  it('avant de valider un texte : le placer au doigt, choisir sa taille et sa couleur', async () => {
+    const { zone, onEnregistrer } = await rendre();
+    fireEvent.click(outil('Texte'));
+    fireEvent.pointerDown(zone, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 50 });
+    fireEvent.pointerUp(zone, { pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 50 });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Texte à ajouter' }), { target: { value: 'Ici' } });
+    expect(screen.getByTestId('cadre-texte')).toBeInTheDocument();
+
+    // Glisser : le texte suit le doigt (vue à l'échelle 0,5 : 40 px d'écran = 80 px d'image).
+    fireEvent.pointerDown(zone, { pointerId: 2, pointerType: 'touch', clientX: 300, clientY: 300 });
+    fireEvent.pointerMove(zone, { pointerId: 2, pointerType: 'touch', clientX: 320, clientY: 310 });
+    fireEvent.pointerMove(zone, { pointerId: 2, pointerType: 'touch', clientX: 340, clientY: 320 });
+    fireEvent.pointerUp(zone, { pointerId: 2, pointerType: 'touch', clientX: 340, clientY: 320 });
+    expect(screen.getByTestId('cadre-texte').style.left).toBe(`${280 * 0.5 - 4}px`);
+
+    // Toucher ailleurs : le texte y vient, sans rien dessiner.
+    fireEvent.pointerDown(zone, { pointerId: 3, pointerType: 'touch', clientX: 20, clientY: 30 });
+    fireEvent.pointerUp(zone, { pointerId: 3, pointerType: 'touch', clientX: 20, clientY: 30 });
+
+    fireEvent.change(screen.getByRole('slider', { name: 'Taille du texte' }), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Texte plus grand' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Texte bleu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Valider' }));
+    expect(screen.queryByTestId('cadre-texte')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(onEnregistrer).toHaveBeenCalledTimes(1));
+    const { dessin } = onEnregistrer.mock.calls[0]![0];
+    expect(dessin.operations).toEqual([
+      expect.objectContaining({
+        type: 'texte',
+        contenu: 'Ici',
+        position: { x: 40, y: 60 },
+        taille: 120,
+        couleur: '#3b82f6',
+      }),
+    ]);
+  });
+
   it('demande confirmation avant de fermer un dessin modifié', async () => {
     const { zone, onFermer } = await rendre();
     fireEvent.click(screen.getByRole('button', { name: 'Fermer' }));

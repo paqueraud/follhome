@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useRef, useState, type ChangeEvent, type ReactNode, type TouchEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BarreProgression, Chargement, Erreur, TitreEcran } from '../composants/Base.tsx';
+import { AppareilPhoto } from '../composants/AppareilPhoto.tsx';
+import { appareilPossible } from '../composants/objectifs.ts';
 import { EnregistreurVocal } from '../composants/EnregistreurVocal.tsx';
 import { enregistrementPossible } from '../composants/enregistrement.ts';
 import { date } from '../composants/format.ts';
@@ -54,6 +56,7 @@ import {
 } from '../noyau/medias.ts';
 
 const Visionneuse3D = lazy(() => import('../composants/Visionneuse3D.tsx'));
+const VisionneusePanorama = lazy(() => import('../composants/VisionneusePanorama.tsx'));
 
 const CLE_REDUIRE = 'follhome.reduire-photos';
 
@@ -183,6 +186,7 @@ function BoutonsAjout({
 }) {
   const entrees = useRef<Partial<Record<Prise, HTMLInputElement | null>>>({});
   const [memo, setMemo] = useState(false);
+  const [camera, setCamera] = useState(false);
   const [aidePanorama, setAidePanorama] = useState(false);
   const recevoir = (prise: Prise) => (e: ChangeEvent<HTMLInputElement>) => {
     const liste = [...(e.target.files ?? [])];
@@ -190,6 +194,18 @@ function BoutonsAjout({
     if (liste.length) onFichiers(liste, prise);
   };
   const ouvrir = (p: Prise) => entrees.current[p]?.click();
+  // Photo : appareil de l'application (choix de l'objectif, 0,5×) ; sinon celui du téléphone.
+  const photo = () => (appareilPossible() ? setCamera(true) : ouvrir('photo'));
+  const appareil = camera && (
+    <AppareilPhoto
+      onPhoto={(f) => onFichiers([f], 'photo')}
+      onFermer={() => setCamera(false)}
+      onAppareilSysteme={() => {
+        setCamera(false);
+        ouvrir('photo');
+      }}
+    />
+  );
   const principal =
     'flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-semibold text-white dark:bg-teal-400 dark:text-slate-950';
   const second =
@@ -233,12 +249,13 @@ function BoutonsAjout({
           <IconeAjout className="text-xl" />
           Ajouter des photos
         </button>
-        <button type="button" onClick={() => ouvrir('photo')} className={second}>
+        <button type="button" onClick={photo} className={second}>
           <IconePhoto className="text-xl" />
           Prendre une photo
         </button>
         {entree('import', 'image/*', { multiple: true })}
         {entree('photo', 'image/*', { capture: true })}
+        {appareil}
       </div>
     );
   }
@@ -247,7 +264,7 @@ function BoutonsAjout({
   return (
     <div>
       <div className="grid grid-cols-2 gap-2">
-        <button type="button" onClick={() => ouvrir('photo')} className={principal}>
+        <button type="button" onClick={photo} className={principal}>
           <IconePhoto className="text-xl" />
           Photo
         </button>
@@ -281,6 +298,7 @@ function BoutonsAjout({
       {entree('photo', 'image/*', { capture: true })}
       {entree('video', 'video/*', { capture: true })}
       {entree('panorama', 'image/*')}
+      {appareil}
       {entree('import', `image/*,video/*,audio/*,${tout}`, { multiple: true })}
 
       {aidePanorama && (
@@ -772,7 +790,7 @@ function CadreMedia({
   aller: (k: number) => void;
   glisser: boolean;
   libelle: string;
-  children: (plein: boolean) => ReactNode;
+  children: (plein: boolean, pivote: boolean) => ReactNode;
 }) {
   const cadre = useRef<HTMLDivElement>(null);
   const pe = usePleinEcran(cadre, { pivoter: true });
@@ -803,7 +821,7 @@ function CadreMedia({
       style={pe.style}
       {...toucher}
     >
-      {children(pe.actif)}
+      {children(pe.actif, pe.pivote)}
       <div className="absolute top-2 right-2 flex gap-2">
         <button
           type="button"
@@ -863,52 +881,23 @@ function Photo({ m, plein }: { m: Media; plein: boolean }) {
   return <Attente m={m} part={part} libelle="Téléchargement de la photo" />;
 }
 
-/** Panorama : image à pleine hauteur, parcourue du doigt de gauche à droite ; ou vue entière. */
-function Panorama({ m, plein }: { m: Media; plein: boolean }) {
+/** Panorama : vue immersive (sphère 360° ou panorama de téléphone), on regarde autour du doigt. */
+function Panorama({ m, plein, pivote }: { m: Media; plein: boolean; pivote: boolean }) {
   const { q, part } = useImage(m);
-  const [entier, setEntier] = useState(false);
-  const zone = useRef<HTMLDivElement>(null);
-  // Au chargement, on part du milieu du panorama.
-  const centrer = () => {
-    const z = zone.current;
-    if (z) z.scrollLeft = (z.scrollWidth - z.clientWidth) / 2;
-  };
   if (q.isError) return <Erreur message={`Panorama indisponible : ${q.error.message}`} />;
   if (!q.data) return <Attente m={m} part={part} libelle="Téléchargement du panorama" />;
   return (
-    <div className={`relative ${plein ? 'h-full w-full' : ''}`}>
-      {entier ? (
-        <img
-          src={q.data}
-          alt={m.nom}
-          className={plein ? 'h-full w-full object-contain' : 'w-full rounded-xl bg-slate-900 object-contain'}
-        />
-      ) : (
-        <div
-          ref={zone}
-          data-testid="parcours-panorama"
-          className={`touch-pan-x overflow-x-auto overscroll-x-contain bg-slate-900 ${
-            plein ? 'h-full w-full' : 'h-[55vh] min-h-64 rounded-xl'
-          }`}
-        >
-          <img
-            src={q.data}
-            alt={m.nom}
-            onLoad={centrer}
-            className="h-full w-auto max-w-none"
-            draggable={false}
-          />
-        </div>
-      )}
-      <button
-        type="button"
-        onClick={() => setEntier((v) => !v)}
-        className={`${BOUTON_PLEIN} absolute bottom-2 left-2`}
-        aria-pressed={entier}
-      >
-        {entier ? 'Parcourir' : 'Vue entière'}
-      </button>
-    </div>
+    <Suspense fallback={<Chargement />}>
+      <VisionneusePanorama
+        source={q.data}
+        titre={m.nom}
+        plein={plein}
+        pivote={pivote}
+        cleReglage={`follhome.panorama.${m.id}`}
+        {...(m.largeur ? { largeur: m.largeur } : {})}
+        {...(m.hauteur ? { hauteur: m.hauteur } : {})}
+      />
+    </Suspense>
   );
 }
 
@@ -1000,7 +989,11 @@ export function FicheMedia() {
   };
   const n = nature(m);
   const dessin = dessins.find((d) => d.nom === nomDessin(m.nom));
-  const cadre = (libelle: string, glisser: boolean, rendu: (plein: boolean) => ReactNode) => (
+  const cadre = (
+    libelle: string,
+    glisser: boolean,
+    rendu: (plein: boolean, pivote: boolean) => ReactNode,
+  ) => (
     <CadreMedia m={m} rang={i} total={liste.length} aller={aller} glisser={glisser} libelle={libelle}>
       {rendu}
     </CadreMedia>
@@ -1026,7 +1019,7 @@ export function FicheMedia() {
       ) : n === 'video' ? (
         cadre('Vidéo', false, (plein) => <Video m={m} plein={plein} />)
       ) : estPanorama(m) ? (
-        cadre('Panorama', false, (plein) => <Panorama m={m} plein={plein} />)
+        cadre('Panorama', false, (plein, pivote) => <Panorama m={m} plein={plein} pivote={pivote} />)
       ) : (
         cadre('Photo', true, (plein) => <Photo m={m} plein={plein} />)
       )}

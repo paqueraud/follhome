@@ -83,9 +83,8 @@ describe('rubrique Visite (démonstration)', () => {
       .filter((a) => a.getAttribute('href')?.startsWith('/medias/visite/'));
     expect(liens).toHaveLength(1);
     fireEvent.click(liens[0]!);
-    expect(await screen.findByTestId('parcours-panorama')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Vue entière' }));
-    expect(screen.queryByTestId('parcours-panorama')).toBeNull();
+    // Vue immersive (son rendu WebGL a ses propres tests).
+    expect(await screen.findByRole('img', { name: /^Panorama : Panorama 2026-01-10/ })).toBeInTheDocument();
   });
 
   it('garde une vidéo prise hors connexion puis l’envoie au retour du réseau', async () => {

@@ -25,6 +25,7 @@ import {
   retablir,
   simplifier,
   texteSous,
+  boiteTexte,
   toutEffacer,
   type EtatDessin,
   type FichierDessin,
@@ -82,7 +83,13 @@ interface TexteEnCours {
 type Geste =
   | { type: 'pincer'; d0: number; m0: Point; vue0: Vue }
   | { type: 'deplacer'; depart: Point; vue0: Vue }
+  /** Texte en cours de saisie : glisser le déplace, toucher le place. */
+  | { type: 'texte'; pointeur: number; depart: Point; client: Point; position0: Point }
   | null;
+
+/** Tailles de texte proposées, pour une image de 1000 px de côté (mises à l'échelle). */
+const TEXTE_MIN = 12;
+const TEXTE_MAX = 200;
 
 const COTE_MAX = 4096;
 const ZOOM_MIN = 0.5;
@@ -344,6 +351,31 @@ function distance(a: Point, b: Point): number {
 
 // ---------------------------------------------------------------------------------------------
 
+/** Cadre pointillé autour du texte en cours de saisie, pour voir où il sera posé. */
+function CadreTexte({ texte, vue }: { texte: TexteEnCours; vue: Vue }) {
+  const b = boiteTexte({
+    type: 'texte',
+    id: 'cadre',
+    couleur: texte.couleur,
+    position: texte.position,
+    contenu: texte.contenu.trim() || 'Texte',
+    taille: texte.taille,
+  });
+  return (
+    <div
+      data-testid="cadre-texte"
+      aria-hidden="true"
+      className="pointer-events-none absolute rounded border-2 border-dashed border-teal-400 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+      style={{
+        left: b.x * vue.echelle + vue.x - 4,
+        top: b.y * vue.echelle + vue.y - 4,
+        width: b.largeur * vue.echelle + 8,
+        height: b.hauteur * vue.echelle + 8,
+      }}
+    />
+  );
+}
+
 export default function EditeurDessin({
   image: blob,
   titre,
@@ -568,7 +600,7 @@ export default function EditeurDessin({
     }
   }
 
-  const bloque = !image || enregistrement || texte !== null || confirmer;
+  const bloque = !image || enregistrement || confirmer;
 
   function surPointeurBas(e: PointerEvent<HTMLDivElement>) {
     if (bloque) return;
@@ -597,6 +629,17 @@ export default function EditeurDessin({
     }
     if (nb !== 1) return;
     geste.current = null;
+    if (texte) {
+      // Saisie de texte ouverte : le doigt place ou fait glisser le texte, sans rien dessiner.
+      geste.current = {
+        type: 'texte',
+        pointeur: e.pointerId,
+        depart: versImage(p),
+        client: p,
+        position0: texte.position,
+      };
+      return;
+    }
     if (outil === 'main') {
       geste.current = { type: 'deplacer', depart: p, vue0: vue };
       return;
@@ -630,6 +673,16 @@ export default function EditeurDessin({
       setVueManuelle({ ...g.vue0, x: g.vue0.x + p.x - g.depart.x, y: g.vue0.y + p.y - g.depart.y });
       return;
     }
+    if (g?.type === 'texte') {
+      if (g.pointeur !== e.pointerId || distance(g.client, p) < 6) return;
+      const pi = versImage(p);
+      const position = arrondirPoint({
+        x: g.position0.x + pi.x - g.depart.x,
+        y: g.position0.y + pi.y - g.depart.y,
+      });
+      setTexte((t) => (t ? { ...t, position } : t));
+      return;
+    }
     const b = brouillon.current;
     if (!b || b.pointeur !== e.pointerId) return;
     const pi = versImage(p);
@@ -642,6 +695,16 @@ export default function EditeurDessin({
 
   function surPointeurHaut(e: PointerEvent<HTMLDivElement>, annule: boolean) {
     if (!pointeurs.current.delete(e.pointerId)) return;
+    const g = geste.current;
+    if (g?.type === 'texte' && g.pointeur === e.pointerId) {
+      geste.current = null;
+      // Simple toucher : le texte vient à cet endroit (son coin haut gauche).
+      if (!annule && distance(g.client, pointZone(e)) < 6) {
+        const position = arrondirPoint(g.depart);
+        setTexte((t) => (t ? { ...t, position } : t));
+      }
+      return;
+    }
     if (pointeurs.current.size === 0) geste.current = null;
     else if (geste.current?.type === 'pincer') return; // on attend que tous les doigts soient levés
     const b = brouillon.current;
@@ -674,8 +737,24 @@ export default function EditeurDessin({
     const contenu = texte.contenu.trim();
     const { cible } = texte;
     if (cible) {
-      if (contenu !== cible.contenu)
-        setEtat((e) => ajouter(e, { ...cible, id: nouvelId(), contenu, remplace: cible.id }));
+      const change =
+        contenu !== cible.contenu ||
+        texte.taille !== cible.taille ||
+        texte.couleur !== cible.couleur ||
+        texte.position.x !== cible.position.x ||
+        texte.position.y !== cible.position.y;
+      if (change)
+        setEtat((e) =>
+          ajouter(e, {
+            ...cible,
+            id: nouvelId(),
+            contenu,
+            taille: texte.taille,
+            couleur: texte.couleur,
+            position: texte.position,
+            remplace: cible.id,
+          }),
+        );
     } else if (contenu !== '') {
       setEtat((e) =>
         ajouter(e, {
@@ -851,6 +930,7 @@ export default function EditeurDessin({
             aria-label={`Image ${titre} avec le dessin`}
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
+          {texte && image && <CadreTexte texte={texte} vue={vue} />}
           {!image && !erreurImage && (
             <p role="status" className="absolute inset-0 flex items-center justify-center text-sm">
               Chargement de l’image…
@@ -884,6 +964,63 @@ export default function EditeurDessin({
               placeholder="Votre texte"
               className="min-h-11 w-full rounded-xl bg-slate-50 px-3 text-base text-slate-900 ring-1 ring-slate-300 focus:outline-2 focus:outline-teal-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
             />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={bouton}
+                aria-label="Texte plus petit"
+                onClick={() =>
+                  setTexte({
+                    ...texte,
+                    taille: Math.max(Math.round(TEXTE_MIN * facteur), Math.round(texte.taille / 1.2)),
+                  })
+                }
+              >
+                A−
+              </button>
+              <input
+                type="range"
+                aria-label="Taille du texte"
+                min={Math.round(TEXTE_MIN * facteur)}
+                max={Math.round(TEXTE_MAX * facteur)}
+                value={texte.taille}
+                onChange={(e) => setTexte({ ...texte, taille: Number(e.target.value) })}
+                className="min-w-0 flex-1 accent-teal-600"
+              />
+              <button
+                type="button"
+                className={`${bouton} text-lg`}
+                aria-label="Texte plus grand"
+                onClick={() =>
+                  setTexte({
+                    ...texte,
+                    taille: Math.min(Math.round(TEXTE_MAX * facteur), Math.round(texte.taille * 1.2)),
+                  })
+                }
+              >
+                A+
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Couleur du texte">
+              {COULEURS.map((c) => (
+                <button
+                  key={c.valeur}
+                  type="button"
+                  aria-label={`Texte ${c.nom}`}
+                  aria-pressed={texte.couleur === c.valeur}
+                  onClick={() => setTexte({ ...texte, couleur: c.valeur })}
+                  className={`size-8 rounded-full ring-2 ${
+                    texte.couleur === c.valeur
+                      ? 'ring-teal-500 ring-offset-2'
+                      : 'ring-slate-300 dark:ring-slate-600'
+                  }`}
+                  style={{ backgroundColor: c.valeur }}
+                />
+              ))}
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Touchez l’image pour placer le texte, ou faites-le glisser ; deux doigts pour zoomer.
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
               {texte.cible && (
                 <button
