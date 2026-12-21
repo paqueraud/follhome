@@ -182,3 +182,19 @@ Nouvelle version ». Aucune nouvelle autorisation n'est nécessaire (l'accès à
 
 Toute liste de questions de l'application (compromis, courtier, et les suivantes) est synchronisée
 dans `follhome/notes/<nom>.json`, sans nouveau déploiement pour les listes à venir.
+
+## Visite, vidéos, mémos vocaux, dessins (version 1.7.0)
+
+Nouvelle rubrique « Visite » : un dossier `follhome/medias/visite`, créé tout seul au premier appel,
+qui reçoit photos, vidéos (mp4, mov, webm…, 500 Mo au plus), mémos vocaux (m4a, webm, mp3…) et
+panoramas. Les rubriques de photos acceptent en plus les fichiers `.dessin` : le dessin modifiable
+qui accompagne une image annotée (« Salon – annotée.jpg » et « Salon – annotée.dessin »).
+La liste des médias renvoie aussi la durée des vidéos.
+
+Pour passer en 1.7.0 : recopier `Code.gs` **et** `Noyau.gs`, enregistrer, puis
+**Déployer → Gérer les déploiements → crayon → Nouvelle version → Déployer** (l'adresse ne change pas).
+Avec l'ancien script, l'application garde les prises de vue de la visite sur l'appareil et signale
+« Rubrique inconnue du script » ; elles partent d'elles-mêmes après la mise à jour (bouton « Réessayer »).
+
+Une vidéo passe par le script en morceaux de 4 Mo : 100 Mo, c'est environ 25 allers-retours, soit
+quelques minutes en 4G. L'envoi reprend où il s'était arrêté si le réseau coupe (dans les 6 h).

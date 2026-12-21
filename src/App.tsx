@@ -17,6 +17,7 @@ import Compromis from './ecrans/Compromis.tsx';
 import Courtier from './ecrans/Courtier.tsx';
 import { FicheMedia, GalerieMedias } from './ecrans/Medias.tsx';
 import Config from './ecrans/Config.tsx';
+import HorsLigne from './ecrans/HorsLigne.tsx';
 import Reglages from './ecrans/Reglages.tsx';
 import TableauDeBord from './ecrans/TableauDeBord.tsx';
 
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/courtier" element={<Courtier />} />
         <Route path="/medias" element={<GalerieMedias />} />
         <Route path="/medias/:categorie/:id" element={<FicheMedia />} />
+        <Route path="/hors-ligne" element={<HorsLigne />} />
         <Route path="/jalons" element={<ListeJalons />} />
         <Route path="/jalons/:n" element={<FicheJalon />} />
         <Route path="/a-faire" element={<ListeAFaire />} />

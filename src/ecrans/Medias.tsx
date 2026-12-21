@@ -1,27 +1,53 @@
-// Photos et maquettes 3D : galerie par rubrique, ajout depuis le téléphone, visionneuses.
+// Photos, vidéos, mémos vocaux, panoramas et maquettes 3D : galerie par rubrique, prises de vue
+// depuis le téléphone (mises en file d'envoi, donc possibles sans réseau), visionneuses.
 import { useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useRef, useState, type ChangeEvent, type TouchEvent } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { lazy, Suspense, useRef, useState, type ChangeEvent, type ReactNode, type TouchEvent } from 'react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BarreProgression, Chargement, Erreur, TitreEcran } from '../composants/Base.tsx';
+import { EnregistreurVocal } from '../composants/EnregistreurVocal.tsx';
+import { enregistrementPossible } from '../composants/enregistrement.ts';
 import { date } from '../composants/format.ts';
+import {
+  IconeAjout,
+  IconeCube,
+  IconeMicro,
+  IconePanorama,
+  IconePhoto,
+  IconeVideo,
+} from '../composants/Icones.tsx';
 import { usePleinEcran } from '../composants/pleinEcran.ts';
-import { IconeAjout, IconeCube, IconePhoto } from '../composants/Icones.tsx';
+import { useModeDemo } from '../data/donnees.ts';
+import { BoutonDessiner } from './DessinMedia.tsx';
+import {
+  abandonner,
+  ajouterEnvoi,
+  demanderCorbeille,
+  enAttentePour,
+  estLocal,
+  reessayer,
+  remplacantDe,
+  useEnvois,
+  versMediaLocal,
+} from '../data/envois.ts';
 import {
   chargerFichier,
   estAffichable,
-  mettreALaCorbeille,
+  messageCode,
   messageEnvoi,
   reduirePhoto,
-  televerser,
   urlFichier,
   urlVignette,
   useMedias,
-  useRafraichirMedias,
 } from '../data/medias.ts';
-import { useModeDemo } from '../data/donnees.ts';
 import {
   CATEGORIES_MEDIAS,
   categorie as trouverCategorie,
+  estPanorama,
+  extension,
+  jourDuMedia,
+  nature,
+  nomDessin,
+  validerFichier,
   type CategorieMedia,
   type IdCategorie,
   type Media,
@@ -40,175 +66,327 @@ function dateMedia(iso: string): string {
   return date(iso.slice(0, 10));
 }
 
+function duree(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** « 2026-12-21 14-05-12 », heure de l'appareil. */
+function horodatage(t: number): string {
+  const d = new Date(t);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+const EXTENSION_DU_TYPE: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/3gpp': '3gp',
+  'audio/mp4': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+};
+
+/** Renomme une prise de vue : « Visite 2026-12-21 14-05-12 – vidéo.mp4 » (l'iPhone nomme tout « image.jpg »). */
+function renommer(f: File, prefixe: string, suffixe = ''): File {
+  const ext = extension(f.name) || EXTENSION_DU_TYPE[f.type.split(';')[0]!] || 'bin';
+  const nom = `${prefixe} ${horodatage(f.lastModified || Date.now())}${suffixe ? ` – ${suffixe}` : ''}.${ext}`;
+  return new File([f], nom, { type: f.type, lastModified: f.lastModified });
+}
+
+// ---------------------------------------------------------------------------
+// Liste d'une rubrique : fichiers de Drive + envois en attente sur l'appareil
+
+function useListeRubrique(cat: IdCategorie) {
+  const q = useMedias();
+  const { envois } = useEnvois();
+  const serveur = q.data?.categories.find((x) => x.id === cat);
+  const { fichiers: locaux, masques } = enAttentePour(envois, cat);
+  const tous = q.data
+    ? [
+        ...locaux.map(versMediaLocal).reverse(),
+        ...(serveur?.fichiers ?? []).filter((m) => !masques.has(m.id)),
+      ]
+    : undefined;
+  return {
+    q,
+    /** Le script ne connaît pas encore cette rubrique (version antérieure à 1.7.0). */
+    rubriqueInconnue: !!q.data && !serveur,
+    visibles: tous?.filter((m) => nature(m) !== 'dessin'),
+    dessins: tous?.filter((m) => nature(m) === 'dessin') ?? [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Vignette
 
 function Vignette({ m, className = '' }: { m: Media; className?: string }) {
+  const n = nature(m);
   const q = useQuery({
     queryKey: ['vignette', m.id, m.modifieLe],
     queryFn: () => urlVignette(m),
     staleTime: Infinity,
     retry: 1,
+    enabled: n === 'photo' || (n === 'video' && !estLocal(m)),
   });
-  if (q.data) return <img src={q.data} alt={m.nom} loading="lazy" className={`object-cover ${className}`} />;
+  const Icone = n === 'video' ? IconeVideo : n === 'audio' ? IconeMicro : IconePhoto;
   return (
-    <div
-      className={`flex items-center justify-center bg-slate-200 text-slate-500 dark:bg-slate-800 ${className} ${
-        q.isPending ? 'animate-pulse' : ''
-      }`}
-      role="img"
-      aria-label={q.isError ? `${m.nom} : aperçu indisponible` : `${m.nom} : chargement`}
-    >
-      <IconePhoto className="text-2xl" />
+    <div className="relative" role="img" aria-label={m.nom}>
+      {q.data ? (
+        <img src={q.data} alt="" loading="lazy" className={`object-cover ${className}`} />
+      ) : (
+        <div
+          className={`flex items-center justify-center bg-slate-200 text-slate-500 dark:bg-slate-800 ${className} ${
+            q.isFetching ? 'animate-pulse' : ''
+          }`}
+        >
+          <Icone className="text-2xl" />
+        </div>
+      )}
+      {n === 'video' && (
+        <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
+          ▶{m.duree ? ` ${duree(m.duree)}` : ''}
+        </span>
+      )}
+      {estPanorama(m) && (
+        <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
+          Panorama
+        </span>
+      )}
+      {estLocal(m) && (
+        <span className="absolute top-1 left-1 rounded bg-sky-800/90 px-1 text-[10px] font-medium text-white">
+          à envoyer
+        </span>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Envoi
+// Ajout
 
-interface Envoi {
-  cle: string;
-  nom: string;
-  part: number;
-  etat: 'attente' | 'envoi' | 'fini' | 'erreur';
-  message?: string;
-}
+type Prise = 'photo' | 'video' | 'panorama' | 'import';
 
-function useEnvois(c: CategorieMedia) {
-  const [envois, setEnvois] = useState<Envoi[]>([]);
-  const rafraichir = useRafraichirMedias();
-  const maj = (cle: string, modif: Partial<Envoi>) =>
-    setEnvois((avant) => avant.map((e) => (e.cle === cle ? { ...e, ...modif } : e)));
-
-  const envoyer = async (fichiers: File[], reduire: boolean) => {
-    const lot = fichiers.map((f, i) => ({ f, cle: `${Date.now()}-${i}-${f.name}` }));
-    setEnvois((avant) => [
-      ...avant.filter((e) => e.etat !== 'fini'),
-      ...lot.map(({ f, cle }): Envoi => ({ cle, nom: f.name, part: 0, etat: 'attente' })),
-    ]);
-    // Un fichier après l'autre : le réseau mobile n'aime pas les envois parallèles.
-    for (const { f, cle } of lot) {
-      maj(cle, { etat: 'envoi' });
-      try {
-        const fichier = reduire && c.genre === 'photo' ? await reduirePhoto(f) : f;
-        await televerser(c.id, fichier, (part) => maj(cle, { part }));
-        maj(cle, { etat: 'fini', part: 1 });
-      } catch (e) {
-        maj(cle, { etat: 'erreur', message: messageEnvoi(e) });
-      }
-    }
-    await rafraichir();
-  };
-  return {
-    envois,
-    envoyer,
-    effacer: () => setEnvois((a) => a.filter((e) => e.etat === 'envoi' || e.etat === 'attente')),
-  };
-}
-
-function BoutonsAjout({ c, onFichiers }: { c: CategorieMedia; onFichiers: (f: File[]) => void }) {
-  const choisir = useRef<HTMLInputElement>(null);
-  const photographier = useRef<HTMLInputElement>(null);
-  const recevoir = (e: ChangeEvent<HTMLInputElement>) => {
+function BoutonsAjout({
+  c,
+  onFichiers,
+}: {
+  c: CategorieMedia;
+  onFichiers: (f: File[], prise: Prise) => void;
+}) {
+  const entrees = useRef<Partial<Record<Prise, HTMLInputElement | null>>>({});
+  const [memo, setMemo] = useState(false);
+  const [aidePanorama, setAidePanorama] = useState(false);
+  const recevoir = (prise: Prise) => (e: ChangeEvent<HTMLInputElement>) => {
     const liste = [...(e.target.files ?? [])];
     e.target.value = '';
-    if (liste.length) onFichiers(liste);
+    if (liste.length) onFichiers(liste, prise);
   };
-  const accept = c.genre === 'photo' ? 'image/*' : c.extensions.map((x) => `.${x}`).join(',');
-  const bouton =
-    'flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold';
-  return (
-    <div className="flex gap-2">
-      <button
-        type="button"
-        onClick={() => choisir.current?.click()}
-        className={`${bouton} bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950`}
-      >
-        <IconeAjout className="text-xl" />
-        {c.genre === 'photo' ? 'Ajouter des photos' : 'Ajouter une maquette GLB'}
-      </button>
-      {c.genre === 'photo' && (
-        <button
-          type="button"
-          onClick={() => photographier.current?.click()}
-          className={`${bouton} ring-1 ring-teal-700/50 text-teal-900 dark:text-teal-200`}
-        >
+  const ouvrir = (p: Prise) => entrees.current[p]?.click();
+  const principal =
+    'flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-semibold text-white dark:bg-teal-400 dark:text-slate-950';
+  const second =
+    'flex min-h-12 flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold ring-1 ring-teal-700/50 text-teal-900 dark:text-teal-200';
+
+  const entree = (p: Prise, accept: string, options: { capture?: boolean; multiple?: boolean } = {}) => (
+    <input
+      ref={(el) => {
+        entrees.current[p] = el;
+      }}
+      type="file"
+      accept={accept}
+      {...(options.capture ? { capture: 'environment' as const } : {})}
+      multiple={options.multiple ?? false}
+      onChange={recevoir(p)}
+      className="hidden"
+      {...(p === 'import'
+        ? { 'aria-label': `Choisir des fichiers pour « ${c.nom} »`, 'data-testid': 'choisir-fichiers' }
+        : { 'aria-hidden': true, 'data-testid': `prise-${p}` })}
+      tabIndex={-1}
+    />
+  );
+  const tout = c.extensions.map((x) => `.${x}`).join(',');
+
+  if (c.genre === 'modele3d') {
+    return (
+      <div className="flex gap-2">
+        <button type="button" onClick={() => ouvrir('import')} className={principal}>
+          <IconeAjout className="text-xl" />
+          Ajouter une maquette GLB
+        </button>
+        {entree('import', tout, { multiple: true })}
+      </div>
+    );
+  }
+
+  if (c.genre === 'photo') {
+    return (
+      <div className="flex gap-2">
+        <button type="button" onClick={() => ouvrir('import')} className={principal}>
+          <IconeAjout className="text-xl" />
+          Ajouter des photos
+        </button>
+        <button type="button" onClick={() => ouvrir('photo')} className={second}>
           <IconePhoto className="text-xl" />
           Prendre une photo
         </button>
+        {entree('import', 'image/*', { multiple: true })}
+        {entree('photo', 'image/*', { capture: true })}
+      </div>
+    );
+  }
+
+  // Visite : toutes les prises de vue.
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={() => ouvrir('photo')} className={principal}>
+          <IconePhoto className="text-xl" />
+          Photo
+        </button>
+        <button type="button" onClick={() => ouvrir('video')} className={principal}>
+          <IconeVideo className="text-xl" />
+          Vidéo
+        </button>
+        <button
+          type="button"
+          onClick={() => (enregistrementPossible() ? setMemo(true) : ouvrir('import'))}
+          className={principal}
+          aria-expanded={memo}
+        >
+          <IconeMicro className="text-xl" />
+          Mémo vocal
+        </button>
+        <button
+          type="button"
+          onClick={() => setAidePanorama((v) => !v)}
+          className={principal}
+          aria-expanded={aidePanorama}
+        >
+          <IconePanorama className="text-xl" />
+          Panorama
+        </button>
+      </div>
+      <button type="button" onClick={() => ouvrir('import')} className={`${second} mt-2 w-full`}>
+        <IconeAjout className="text-xl" />
+        Importer depuis la galerie ou les fichiers
+      </button>
+      {entree('photo', 'image/*', { capture: true })}
+      {entree('video', 'video/*', { capture: true })}
+      {entree('panorama', 'image/*')}
+      {entree('import', `image/*,video/*,audio/*,${tout}`, { multiple: true })}
+
+      {aidePanorama && (
+        <section
+          aria-label="Panorama"
+          className="mt-3 rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
+        >
+          <ol className="list-decimal space-y-1 pl-5">
+            <li>
+              Ouvrez l’<strong>appareil photo</strong> du téléphone et choisissez le mode{' '}
+              <strong>Panorama</strong> (une page web ne peut pas l’ouvrir elle-même).
+            </li>
+            <li>Prenez le panorama, puis revenez ici.</li>
+            <li>Choisissez-le dans la galerie : il sera rangé comme panorama, en pleine définition.</li>
+          </ol>
+          <button type="button" onClick={() => ouvrir('panorama')} className={`${principal} mt-3 w-full`}>
+            Choisir le panorama
+          </button>
+        </section>
       )}
-      <input
-        ref={choisir}
-        type="file"
-        multiple
-        accept={accept}
-        onChange={recevoir}
-        className="hidden"
-        aria-label={`Choisir des fichiers pour « ${c.nom} »`}
-        data-testid="choisir-fichiers"
-      />
-      <input
-        ref={photographier}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        onChange={recevoir}
-        className="hidden"
-        aria-hidden
-        tabIndex={-1}
-      />
+      {memo && (
+        <EnregistreurVocal
+          nomFichier={() => `Mémo ${horodatage(Date.now())}`}
+          onGarder={(f) => {
+            setMemo(false);
+            onFichiers([f], 'import');
+          }}
+          onFermer={() => setMemo(false)}
+        />
+      )}
     </div>
   );
 }
 
-function SuiviEnvois({ envois, effacer }: { envois: Envoi[]; effacer: () => void }) {
-  if (envois.length === 0) return null;
-  const finis = envois.filter((e) => e.etat === 'fini').length;
+/** Renomme les prises de vue de visite et réduit les photos si demandé. */
+async function preparer(c: CategorieMedia, f: File, prise: Prise, reduire: boolean): Promise<File> {
+  let fichier = f;
+  if (c.genre === 'visite') {
+    if (prise === 'photo') fichier = renommer(f, 'Visite', 'photo');
+    else if (prise === 'video') fichier = renommer(f, 'Visite', 'vidéo');
+    else if (prise === 'panorama') fichier = renommer(f, 'Panorama');
+  }
+  if (reduire && nature({ nom: fichier.name, mime: fichier.type }) === 'photo') {
+    // Un panorama garde sa définition : on le parcourt en grand.
+    fichier = await reduirePhoto(fichier, prise === 'panorama' ? 8192 : 2560);
+  }
+  return fichier;
+}
+
+function SuiviEnvois({ cat }: { cat: IdCategorie }) {
+  const { envois, enCours, part } = useEnvois();
+  const liste = envois.filter((e) => e.categorie === cat);
+  if (liste.length === 0) return null;
+  const hors = typeof navigator !== 'undefined' && navigator.onLine === false;
   return (
     <section
-      aria-label="Envois"
+      aria-label="Envois en attente"
       className="mt-3 rounded-2xl bg-white p-3 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
     >
-      <div className="mb-2 flex items-center justify-between text-sm">
-        <p className="font-semibold">
-          Envoi vers Google Drive : {finis}/{envois.length}
-        </p>
-        {envois.every((e) => e.etat === 'fini' || e.etat === 'erreur') && (
-          <button
-            type="button"
-            onClick={effacer}
-            className="min-h-11 px-2 font-medium text-teal-800 dark:text-teal-300"
-          >
-            Masquer
-          </button>
-        )}
-      </div>
+      <p className="mb-2 text-sm font-semibold">
+        Vers Google Drive : {liste.length} en attente{hors ? ' (hors connexion)' : ''}
+      </p>
       <ul className="space-y-2">
-        {envois.map((e) => (
-          <li key={e.cle} className="text-sm">
-            <p className="flex justify-between gap-2">
-              <span className="truncate">{e.nom}</span>
-              <span
-                className={`shrink-0 ${e.etat === 'erreur' ? 'font-medium text-red-700 dark:text-red-300' : 'text-slate-600 dark:text-slate-400'}`}
-              >
-                {e.etat === 'attente'
-                  ? 'en attente'
-                  : e.etat === 'envoi'
-                    ? `${Math.round(e.part * 100)} %`
-                    : e.etat === 'fini'
-                      ? 'envoyé ✓'
-                      : 'échec'}
-              </span>
-            </p>
-            {e.etat === 'envoi' && <BarreProgression part={e.part} libelle={`Envoi de ${e.nom}`} />}
-            {e.message && (
-              <p role="alert" className="text-xs text-red-700 dark:text-red-300">
-                {e.message}
+        {liste.map((e) => {
+          const nom = e.sorte === 'fichier' ? e.nom : `Corbeille : ${e.media.nom}`;
+          return (
+            <li key={e.id} className="text-sm">
+              <p className="flex justify-between gap-2">
+                <span className="truncate">{nom}</span>
+                <span
+                  className={`shrink-0 ${e.erreur ? 'font-medium text-red-700 dark:text-red-300' : 'text-slate-600 dark:text-slate-400'}`}
+                >
+                  {e.erreur
+                    ? 'échec'
+                    : enCours === e.id
+                      ? `${Math.round(part * 100)} %`
+                      : e.sorte === 'fichier'
+                        ? `${taille(e.taille)} · en attente`
+                        : 'en attente'}
+                </span>
               </p>
-            )}
-          </li>
-        ))}
+              {enCours === e.id && <BarreProgression part={part} libelle={`Envoi de ${nom}`} />}
+              {e.erreur && (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <p role="alert" className="flex-1 text-xs text-red-700 dark:text-red-300">
+                    {e.erreur}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void reessayer(e.id)}
+                    className="min-h-11 px-2 text-xs font-medium text-teal-800 dark:text-teal-300"
+                  >
+                    Réessayer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void abandonner(e.id)}
+                    className="min-h-11 px-2 text-xs font-medium text-red-700 dark:text-red-300"
+                  >
+                    Abandonner
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -217,24 +395,123 @@ function SuiviEnvois({ envois, effacer }: { envois: Envoi[]; effacer: () => void
 // ---------------------------------------------------------------------------
 // Galerie
 
+type Filtre = 'tout' | 'photo' | 'video' | 'audio' | 'panorama';
+const FILTRES: { id: Filtre; nom: string }[] = [
+  { id: 'tout', nom: 'Tout' },
+  { id: 'photo', nom: 'Photos' },
+  { id: 'video', nom: 'Vidéos' },
+  { id: 'audio', nom: 'Sons' },
+  { id: 'panorama', nom: 'Panoramas' },
+];
+
+function garder(m: Media, f: Filtre): boolean {
+  if (f === 'tout') return true;
+  if (f === 'panorama') return estPanorama(m);
+  if (f === 'photo') return nature(m) === 'photo' && !estPanorama(m);
+  return nature(m) === f;
+}
+
+function Grille({ c, fichiers }: { c: CategorieMedia; fichiers: Media[] }) {
+  return (
+    <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4">
+      {fichiers.map((m) => (
+        <li key={m.id}>
+          <Link
+            to={`/medias/${c.id}/${encodeURIComponent(m.id)}`}
+            className="block overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-teal-600"
+            aria-label={m.nom}
+          >
+            {nature(m) === 'audio' ? (
+              <div className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-teal-50 p-1 text-center text-teal-900 dark:bg-teal-950 dark:text-teal-100">
+                <IconeMicro className="text-2xl" />
+                <span className="line-clamp-2 text-[11px] leading-tight">
+                  {m.nom.replace(/\.[^.]+$/, '')}
+                </span>
+                {estLocal(m) && <span className="text-[10px] text-sky-800 dark:text-sky-300">à envoyer</span>}
+              </div>
+            ) : (
+              <Vignette m={m} className="aspect-square w-full" />
+            )}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ParJour({ c, fichiers }: { c: CategorieMedia; fichiers: Media[] }) {
+  const jours = new Map<string, Media[]>();
+  for (const m of fichiers) {
+    const j = jourDuMedia(m);
+    jours.set(j, [...(jours.get(j) ?? []), m]);
+  }
+  const ordre = [...jours.keys()].sort().reverse();
+  return (
+    <div className="space-y-4">
+      {ordre.map((j) => {
+        const du = jours.get(j) ?? [];
+        return (
+          <section key={j} aria-label={`Visite du ${date(j)}`}>
+            <h2 className="mb-1.5 text-sm font-semibold text-slate-700 dark:text-slate-300">
+              Visite du {date(j)} <span className="font-normal opacity-70">· {du.length}</span>
+            </h2>
+            <Grille c={c} fichiers={[...du].sort((a, b) => b.nom.localeCompare(a.nom))} />
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export function GalerieMedias() {
   const [params, setParams] = useSearchParams();
   const c = trouverCategorie(params.get('c')) ?? CATEGORIES_MEDIAS[0]!;
-  const { data, isPending, error } = useMedias();
+  const { q, visibles, rubriqueInconnue } = useListeRubrique(c.id);
+  const { data, isPending, error } = q;
+  const { envois } = useEnvois();
   const demo = useModeDemo();
-  const { envois, envoyer, effacer } = useEnvois(c);
   const [reduire, setReduire] = useState(() => localStorage.getItem(CLE_REDUIRE) !== 'non');
+  const [refus, setRefus] = useState<string[]>([]);
+  const [filtre, setFiltre] = useState<Filtre>('tout');
 
-  const fichiers = data?.categories.find((x) => x.id === c.id)?.fichiers ?? [];
-  const nombre = (id: IdCategorie) => data?.categories.find((x) => x.id === id)?.fichiers.length;
+  const nombre = (id: IdCategorie) => {
+    const serveur = data?.categories.find((x) => x.id === id)?.fichiers;
+    if (!serveur) return undefined;
+    const { fichiers, masques } = enAttentePour(envois, id);
+    return (
+      serveur.filter((m) => !masques.has(m.id) && nature(m) !== 'dessin').length +
+      fichiers.filter((e) => nature(e) !== 'dessin').length
+    );
+  };
+
+  const envoyer = async (fichiers: File[], prise: Prise) => {
+    const erreurs: string[] = [];
+    for (const f of fichiers) {
+      try {
+        const pret = await preparer(c, f, prise, reduire);
+        const v = validerFichier(c.id, pret.name, pret.size, pret.type);
+        if (!v.ok) {
+          erreurs.push(`${f.name} : ${messageCode(v.erreur)}`);
+          continue;
+        }
+        await ajouterEnvoi(c.id, pret);
+      } catch (e) {
+        erreurs.push(`${f.name} : ${messageEnvoi(e)}`);
+      }
+    }
+    setRefus(erreurs);
+  };
+
+  const filtres = visibles?.filter((m) => garder(m, filtre)) ?? [];
 
   return (
     <div>
-      <TitreEcran sousTitre="Rangées dans Google Drive, à côté des classeurs">Photos et 3D</TitreEcran>
-      <div className="mb-3 grid grid-cols-3 gap-1.5" role="tablist" aria-label="Rubriques">
+      <TitreEcran sousTitre="Rangés dans Google Drive, à côté des classeurs">Photos et 3D</TitreEcran>
+      <div className="mb-3 grid grid-cols-4 gap-1.5" role="tablist" aria-label="Rubriques">
         {CATEGORIES_MEDIAS.map((x) => {
           const actif = x.id === c.id;
           const n = nombre(x.id);
+          const Icone = x.genre === 'modele3d' ? IconeCube : x.genre === 'visite' ? IconeVideo : IconePhoto;
           return (
             <button
               key={x.id}
@@ -248,11 +525,7 @@ export function GalerieMedias() {
                   : 'bg-white text-slate-700 ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
               }`}
             >
-              {x.genre === 'photo' ? (
-                <IconePhoto className="mb-0.5 text-base" />
-              ) : (
-                <IconeCube className="mb-0.5 text-base" />
-              )}
+              <Icone className="mb-0.5 text-base" />
               {x.nom}
               {n !== undefined && <span className="font-normal opacity-75">{n}</span>}
             </button>
@@ -261,8 +534,15 @@ export function GalerieMedias() {
       </div>
       <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">{c.description}</p>
 
-      <BoutonsAjout c={c} onFichiers={(f) => void envoyer(f, reduire)} />
-      {c.genre === 'photo' && (
+      {rubriqueInconnue && (
+        <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          Le script Google ne connaît pas encore cette rubrique : recopiez Code.gs et Noyau.gs (version 1.7.0)
+          puis publiez une nouvelle version. Les prises de vue restent sur l’appareil en attendant.
+        </p>
+      )}
+
+      <BoutonsAjout c={c} onFichiers={(f, prise) => void envoyer(f, prise)} />
+      {c.genre !== 'modele3d' && (
         <label className="mt-1 flex min-h-11 items-center gap-3 text-sm">
           <input
             type="checkbox"
@@ -281,36 +561,51 @@ export function GalerieMedias() {
           Démonstration : les fichiers ajoutés restent sur ce téléphone le temps de la visite.
         </p>
       )}
-      <SuiviEnvois envois={envois} effacer={effacer} />
+      {refus.map((r) => (
+        <p key={r} role="alert" className="mt-2 text-sm font-medium text-red-700 dark:text-red-300">
+          {r}
+        </p>
+      ))}
+      <SuiviEnvois cat={c.id} />
 
-      <div className="mt-4">
-        {!data ? (
+      {c.genre === 'visite' && (visibles?.length ?? 0) > 0 && (
+        <div className="mt-4 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filtrer par type">
+          {FILTRES.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={filtre === f.id}
+              onClick={() => setFiltre(f.id)}
+              className={`min-h-9 shrink-0 rounded-full px-3 text-xs font-semibold ring-1 ${
+                filtre === f.id
+                  ? 'bg-teal-700 text-white ring-teal-700 dark:bg-teal-400 dark:text-slate-950'
+                  : 'ring-slate-300 dark:ring-slate-700'
+              }`}
+            >
+              {f.nom}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-3">
+        {!visibles ? (
           isPending && !error ? (
             <Chargement />
           ) : (
             <Erreur message={error?.message ?? ''} />
           )
-        ) : fichiers.length === 0 ? (
+        ) : filtres.length === 0 ? (
           <p className="rounded-2xl bg-white p-6 text-center text-sm text-slate-600 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-400 dark:ring-slate-800">
-            Rien pour l’instant dans « {c.nom} ».
+            Rien pour l’instant dans « {c.nom} »{filtre !== 'tout' ? ' pour ce type' : ''}.
           </p>
+        ) : c.genre === 'visite' ? (
+          <ParJour c={c} fichiers={filtres} />
         ) : c.genre === 'photo' ? (
-          <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4">
-            {fichiers.map((m) => (
-              <li key={m.id}>
-                <Link
-                  to={`/medias/${c.id}/${encodeURIComponent(m.id)}`}
-                  className="block overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-teal-600"
-                  aria-label={m.nom}
-                >
-                  <Vignette m={m} className="aspect-square w-full" />
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <Grille c={c} fichiers={filtres} />
         ) : (
           <ul className="space-y-2">
-            {fichiers.map((m) => (
+            {filtres.map((m) => (
               <li key={m.id}>
                 <Link
                   to={`/medias/${c.id}/${encodeURIComponent(m.id)}`}
@@ -323,6 +618,7 @@ export function GalerieMedias() {
                     <span className="block truncate font-semibold">{m.nom}</span>
                     <span className="text-xs text-slate-600 dark:text-slate-400">
                       {taille(m.taille)} · {dateMedia(m.modifieLe)}
+                      {estLocal(m) ? ' · à envoyer' : ''}
                     </span>
                   </span>
                   <span className="text-sm font-medium text-teal-800 dark:text-teal-300">Voir en 3D</span>
@@ -337,12 +633,21 @@ export function GalerieMedias() {
 }
 
 // ---------------------------------------------------------------------------
-// Fiche : photo plein écran ou maquette 3D
+// Fiche : photo, panorama, vidéo, mémo vocal ou maquette 3D
 
-function Corbeille({ m, apres }: { m: Media; apres: () => void }) {
+function Corbeille({
+  c,
+  m,
+  dessin,
+  apres,
+}: {
+  c: CategorieMedia;
+  m: Media;
+  dessin?: Media | undefined;
+  apres: () => void;
+}) {
   const [confirmer, setConfirmer] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
-  const rafraichir = useRafraichirMedias();
   if (!confirmer) {
     return (
       <button
@@ -350,13 +655,17 @@ function Corbeille({ m, apres }: { m: Media; apres: () => void }) {
         onClick={() => setConfirmer(true)}
         className="min-h-11 text-sm font-medium text-red-700 dark:text-red-300"
       >
-        Mettre à la corbeille…
+        {estLocal(m) ? 'Supprimer de l’appareil…' : 'Mettre à la corbeille…'}
       </button>
     );
   }
   return (
     <div className="rounded-xl bg-red-50 p-3 text-sm dark:bg-red-950">
-      <p>« {m.nom} » ira dans la corbeille de Google Drive (récupérable 30 jours).</p>
+      <p>
+        {estLocal(m)
+          ? `« ${m.nom} » n’a pas encore été envoyé : il sera supprimé de cet appareil.`
+          : `« ${m.nom} » ira dans la corbeille de Google Drive (récupérable 30 jours), dès que le réseau le permet.`}
+      </p>
       {erreur && (
         <p role="alert" className="mt-1 font-medium text-red-800 dark:text-red-200">
           {erreur}
@@ -374,8 +683,8 @@ function Corbeille({ m, apres }: { m: Media; apres: () => void }) {
           type="button"
           onClick={async () => {
             try {
-              await mettreALaCorbeille(m);
-              await rafraichir();
+              await demanderCorbeille(c.id, m);
+              if (dessin) await demanderCorbeille(c.id, dessin);
               apres();
             } catch (e) {
               setErreur(messageEnvoi(e));
@@ -390,7 +699,8 @@ function Corbeille({ m, apres }: { m: Media; apres: () => void }) {
   );
 }
 
-function Photo({ m, plein = false }: { m: Media; plein?: boolean }) {
+/** URL de l'image complète (ou de la vignette si le navigateur ne sait pas l'afficher). */
+function useImage(m: Media) {
   const [part, setPart] = useState(0);
   const complet = estAffichable(m);
   const q = useQuery({
@@ -399,27 +709,43 @@ function Photo({ m, plein = false }: { m: Media; plein?: boolean }) {
     staleTime: Infinity,
     retry: 1,
   });
-  if (q.data)
-    return (
-      <img
-        src={q.data}
-        alt={m.nom}
-        className={
-          plein
-            ? 'h-full w-full object-contain'
-            : 'max-h-[70vh] w-full rounded-xl bg-slate-900 object-contain'
-        }
-      />
-    );
-  if (q.isError) return <Erreur message={`Photo indisponible : ${q.error.message}`} />;
+  return { q, part };
+}
+
+/** Fichier complet (vidéo, son), téléchargé par morceaux puis gardé sur l'appareil. */
+function useFichier(m: Media) {
+  const [part, setPart] = useState(0);
+  const q = useQuery({
+    queryKey: ['fichier', m.id, m.modifieLe, true],
+    queryFn: () => urlFichier(m, setPart),
+    staleTime: Infinity,
+    retry: 1,
+  });
+  return { q, part };
+}
+
+function Attente({ m, part, libelle }: { m: Media; part: number; libelle: string }) {
+  const n = nature(m);
   return (
-    <div
-      className={`flex flex-col items-center justify-center gap-3 p-6 ${
-        plein ? 'h-full w-full' : 'aspect-[4/3] rounded-xl bg-slate-100 dark:bg-slate-800'
-      }`}
-    >
-      <Vignette m={m} className="max-h-48 w-full rounded-lg opacity-60" />
-      {part > 0 && part < 1 && <BarreProgression part={part} libelle="Téléchargement de la photo" />}
+    <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl bg-slate-100 p-6 dark:bg-slate-800">
+      {n === 'photo' ? (
+        <Vignette m={m} className="max-h-48 w-full rounded-lg opacity-60" />
+      ) : (
+        <IconeVideo className="animate-pulse text-5xl text-teal-700 dark:text-teal-300" />
+      )}
+      {part > 0 && part < 1 && (
+        <>
+          <p className="text-sm">
+            {libelle}… {Math.round(part * 100)} %
+          </p>
+          <div className="w-full max-w-xs">
+            <BarreProgression part={part} libelle={libelle} />
+          </div>
+        </>
+      )}
+      <p className="text-xs text-slate-600 dark:text-slate-400">
+        {taille(m.taille)} · gardé ensuite sur l’appareil
+      </p>
     </div>
   );
 }
@@ -427,46 +753,57 @@ function Photo({ m, plein = false }: { m: Media; plein?: boolean }) {
 const BOUTON_PLEIN =
   'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-xl bg-black/55 px-3 text-sm font-medium text-white backdrop-blur focus-visible:outline-2 focus-visible:outline-white disabled:opacity-30';
 
-/** Photo avec bouton plein écran paysage ; glisser à gauche ou à droite change de photo. */
-function VuePhoto({
+/**
+ * Cadre commun : bouton plein écran paysage, flèches précédent / suivant en plein écran,
+ * et (si `glisser`) glissement à gauche ou à droite pour changer de média.
+ */
+function CadreMedia({
   m,
   rang,
   total,
   aller,
+  glisser,
+  libelle,
+  children,
 }: {
   m: Media;
   rang: number;
   total: number;
   aller: (k: number) => void;
+  glisser: boolean;
+  libelle: string;
+  children: (plein: boolean) => ReactNode;
 }) {
   const cadre = useRef<HTMLDivElement>(null);
   const pe = usePleinEcran(cadre, { pivoter: true });
   const debut = useRef<{ x: number; y: number } | null>(null);
-  const toucher = {
-    onTouchStart: (e: TouchEvent) => {
-      const t = e.touches[0];
-      debut.current = t ? { x: t.clientX, y: t.clientY } : null;
-    },
-    onTouchEnd: (e: TouchEvent) => {
-      const t = e.changedTouches[0];
-      const d0 = debut.current;
-      debut.current = null;
-      if (!d0 || !t) return;
-      // Cadre pivoté d'un quart de tour : la gauche de l'image est en haut de l'écran.
-      const d = pe.pivote ? t.clientY - d0.y : t.clientX - d0.x;
-      if (Math.abs(d) > 60) aller(d < 0 ? rang + 1 : rang - 1);
-    },
-  };
+  const toucher = glisser
+    ? {
+        onTouchStart: (e: TouchEvent) => {
+          const t = e.touches[0];
+          debut.current = t ? { x: t.clientX, y: t.clientY } : null;
+        },
+        onTouchEnd: (e: TouchEvent) => {
+          const t = e.changedTouches[0];
+          const d0 = debut.current;
+          debut.current = null;
+          if (!d0 || !t) return;
+          // Cadre pivoté d'un quart de tour : la gauche de l'image est en haut de l'écran.
+          const d = pe.pivote ? t.clientY - d0.y : t.clientX - d0.x;
+          if (Math.abs(d) > 60) aller(d < 0 ? rang + 1 : rang - 1);
+        },
+      }
+    : {};
   return (
     <div
       ref={cadre}
       role="group"
-      aria-label={`Photo : ${m.nom}`}
+      aria-label={`${libelle} : ${m.nom}`}
       className={pe.actif ? `${pe.classes} bg-black` : 'relative'}
       style={pe.style}
       {...toucher}
     >
-      <Photo m={m} plein={pe.actif} />
+      {children(pe.actif)}
       <div className="absolute top-2 right-2 flex gap-2">
         <button
           type="button"
@@ -485,7 +822,7 @@ function VuePhoto({
             className={`${BOUTON_PLEIN} absolute top-1/2 left-2 -translate-y-1/2 text-xl`}
             disabled={rang <= 0}
             onClick={() => aller(rang - 1)}
-            aria-label="Photo précédente"
+            aria-label="Média précédent"
           >
             ‹
           </button>
@@ -494,15 +831,113 @@ function VuePhoto({
             className={`${BOUTON_PLEIN} absolute top-1/2 right-2 -translate-y-1/2 text-xl`}
             disabled={rang >= total - 1}
             onClick={() => aller(rang + 1)}
-            aria-label="Photo suivante"
+            aria-label="Média suivant"
           >
             ›
           </button>
-          <p className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-lg bg-black/55 px-2 py-1 text-xs text-white tabular-nums">
+          <p className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-lg bg-black/55 px-2 py-1 text-xs text-white tabular-nums">
             {rang + 1} / {total}
             {pe.tourner ? ' · tournez le téléphone' : ''}
           </p>
         </>
+      )}
+    </div>
+  );
+}
+
+function Photo({ m, plein }: { m: Media; plein: boolean }) {
+  const { q, part } = useImage(m);
+  if (q.data)
+    return (
+      <img
+        src={q.data}
+        alt={m.nom}
+        className={
+          plein
+            ? 'h-full w-full object-contain'
+            : 'max-h-[70vh] w-full rounded-xl bg-slate-900 object-contain'
+        }
+      />
+    );
+  if (q.isError) return <Erreur message={`Photo indisponible : ${q.error.message}`} />;
+  return <Attente m={m} part={part} libelle="Téléchargement de la photo" />;
+}
+
+/** Panorama : image à pleine hauteur, parcourue du doigt de gauche à droite ; ou vue entière. */
+function Panorama({ m, plein }: { m: Media; plein: boolean }) {
+  const { q, part } = useImage(m);
+  const [entier, setEntier] = useState(false);
+  const zone = useRef<HTMLDivElement>(null);
+  // Au chargement, on part du milieu du panorama.
+  const centrer = () => {
+    const z = zone.current;
+    if (z) z.scrollLeft = (z.scrollWidth - z.clientWidth) / 2;
+  };
+  if (q.isError) return <Erreur message={`Panorama indisponible : ${q.error.message}`} />;
+  if (!q.data) return <Attente m={m} part={part} libelle="Téléchargement du panorama" />;
+  return (
+    <div className={`relative ${plein ? 'h-full w-full' : ''}`}>
+      {entier ? (
+        <img
+          src={q.data}
+          alt={m.nom}
+          className={plein ? 'h-full w-full object-contain' : 'w-full rounded-xl bg-slate-900 object-contain'}
+        />
+      ) : (
+        <div
+          ref={zone}
+          data-testid="parcours-panorama"
+          className={`touch-pan-x overflow-x-auto overscroll-x-contain bg-slate-900 ${
+            plein ? 'h-full w-full' : 'h-[55vh] min-h-64 rounded-xl'
+          }`}
+        >
+          <img
+            src={q.data}
+            alt={m.nom}
+            onLoad={centrer}
+            className="h-full w-auto max-w-none"
+            draggable={false}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setEntier((v) => !v)}
+        className={`${BOUTON_PLEIN} absolute bottom-2 left-2`}
+        aria-pressed={entier}
+      >
+        {entier ? 'Parcourir' : 'Vue entière'}
+      </button>
+    </div>
+  );
+}
+
+function Video({ m, plein }: { m: Media; plein: boolean }) {
+  const { q, part } = useFichier(m);
+  if (q.isError) return <Erreur message={`Vidéo indisponible : ${q.error.message}`} />;
+  if (!q.data) return <Attente m={m} part={part} libelle="Téléchargement de la vidéo" />;
+  return (
+    <video
+      src={q.data}
+      controls
+      playsInline
+      preload="metadata"
+      aria-label={m.nom}
+      className={plein ? 'h-full w-full object-contain' : 'max-h-[70vh] w-full rounded-xl bg-black'}
+    />
+  );
+}
+
+function Son({ m }: { m: Media }) {
+  const { q, part } = useFichier(m);
+  if (q.isError) return <Erreur message={`Mémo indisponible : ${q.error.message}`} />;
+  return (
+    <div className="flex flex-col items-center gap-4 rounded-2xl bg-teal-50 p-6 dark:bg-teal-950">
+      <IconeMicro className="text-5xl text-teal-800 dark:text-teal-200" />
+      {q.data ? (
+        <audio src={q.data} controls preload="metadata" aria-label={m.nom} className="w-full" />
+      ) : (
+        <p className="text-sm">Téléchargement du mémo… {Math.round(part * 100)} %</p>
       )}
     </div>
   );
@@ -542,19 +977,35 @@ function Maquette({ m }: { m: Media }) {
 export function FicheMedia() {
   const { categorie: idCat, id } = useParams();
   const naviguer = useNavigate();
-  const { data, isPending, error } = useMedias();
   const c = trouverCategorie(idCat);
-  if (!c) return <Erreur message="Rubrique inconnue." />;
-  if (!data) return isPending && !error ? <Chargement /> : <Erreur message={error?.message ?? ''} />;
-  const liste = data.categories.find((x) => x.id === c.id)?.fichiers ?? [];
+  const { q, visibles, dessins } = useListeRubrique(c?.id ?? 'visite');
+  const liste = visibles ?? [];
   const i = liste.findIndex((x) => x.id === id);
   const m = liste[i];
+  if (!c) return <Erreur message="Rubrique inconnue." />;
+  if (!visibles)
+    return q.isPending && !q.error ? <Chargement /> : <Erreur message={q.error?.message ?? ''} />;
   const retour = `/medias?c=${c.id}`;
-  if (!m) return <Erreur message="Ce fichier n’existe plus dans Google Drive." />;
+  if (!m) {
+    // Envoi abouti pendant qu'on regardait le média local : on suit celui de Drive.
+    const remplacant = id ? remplacantDe(id) : undefined;
+    if (remplacant && liste.some((x) => x.id === remplacant))
+      return <Navigate replace to={`/medias/${c.id}/${encodeURIComponent(remplacant)}`} />;
+    if (remplacant) return <Chargement />;
+    return <Erreur message="Ce fichier n’existe plus dans Google Drive." />;
+  }
   const aller = (k: number) => {
     const cible = liste[k];
     if (cible) naviguer(`/medias/${c.id}/${encodeURIComponent(cible.id)}`, { replace: true });
   };
+  const n = nature(m);
+  const dessin = dessins.find((d) => d.nom === nomDessin(m.nom));
+  const cadre = (libelle: string, glisser: boolean, rendu: (plein: boolean) => ReactNode) => (
+    <CadreMedia m={m} rang={i} total={liste.length} aller={aller} glisser={glisser} libelle={libelle}>
+      {rendu}
+    </CadreMedia>
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -568,10 +1019,16 @@ export function FicheMedia() {
           {i + 1} / {liste.length}
         </span>
       </div>
-      {c.genre === 'photo' ? (
-        <VuePhoto m={m} rang={i} total={liste.length} aller={aller} />
-      ) : (
+      {n === 'modele3d' ? (
         <Maquette m={m} />
+      ) : n === 'audio' ? (
+        <Son m={m} />
+      ) : n === 'video' ? (
+        cadre('Vidéo', false, (plein) => <Video m={m} plein={plein} />)
+      ) : estPanorama(m) ? (
+        cadre('Panorama', false, (plein) => <Panorama m={m} plein={plein} />)
+      ) : (
+        cadre('Photo', true, (plein) => <Photo m={m} plein={plein} />)
       )}
       <div className="flex gap-2">
         <button
@@ -596,9 +1053,20 @@ export function FicheMedia() {
         <p className="mt-1 text-slate-600 dark:text-slate-400">
           {dateMedia(m.modifieLe)} · {taille(m.taille)}
           {m.largeur && m.hauteur ? ` · ${m.largeur} × ${m.hauteur} px` : ''}
+          {m.duree ? ` · ${duree(m.duree)}` : ''}
         </p>
+        {estLocal(m) && (
+          <p className="mt-1 font-medium text-sky-800 dark:text-sky-300">
+            Pas encore envoyé : gardé sur cet appareil, il partira dès que le réseau le permet.
+          </p>
+        )}
+        {n === 'photo' && (
+          <div className="mt-3 space-y-1">
+            <BoutonDessiner c={c} m={m} dessin={dessin} liste={liste} />
+          </div>
+        )}
         <div className="mt-2">
-          <Corbeille m={m} apres={() => naviguer(retour, { replace: true })} />
+          <Corbeille c={c} m={m} dessin={dessin} apres={() => naviguer(retour, { replace: true })} />
         </div>
       </div>
     </div>

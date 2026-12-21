@@ -1815,14 +1815,47 @@ var Noyau = (function(exports) {
 		"heic",
 		"heif"
 	];
+	var EXTENSIONS_VIDEO = [
+		"mp4",
+		"mov",
+		"m4v",
+		"webm",
+		"3gp"
+	];
+	var EXTENSIONS_AUDIO = [
+		"m4a",
+		"mp3",
+		"aac",
+		"ogg",
+		"oga",
+		"opus",
+		"wav",
+		"amr"
+	];
+	/** Dessin modifiable qui accompagne une image annotée. */
+	var EXTENSION_DESSIN = "dessin";
 	var CATEGORIES_MEDIAS = [
+		{
+			id: "visite",
+			nom: "Visite",
+			description: "Photos, vidéos, mémos vocaux et panoramas pris sur place, rangés par jour.",
+			dossier: "visite",
+			genre: "visite",
+			extensions: [
+				...EXTENSIONS_PHOTO,
+				...EXTENSIONS_VIDEO,
+				...EXTENSIONS_AUDIO,
+				EXTENSION_DESSIN
+			],
+			tailleMax: 500 * MO
+		},
 		{
 			id: "photos-avant",
 			nom: "Photos avant",
 			description: "La maison telle qu’elle était à l’achat (photos de l’annonce, visites).",
 			dossier: "photos-avant",
 			genre: "photo",
-			extensions: EXTENSIONS_PHOTO,
+			extensions: [...EXTENSIONS_PHOTO, EXTENSION_DESSIN],
 			tailleMax: 40 * MO
 		},
 		{
@@ -1831,7 +1864,7 @@ var Noyau = (function(exports) {
 			description: "Inspirations, plans et photos des projets de travaux.",
 			dossier: "photos-travaux",
 			genre: "photo",
-			extensions: EXTENSIONS_PHOTO,
+			extensions: [...EXTENSIONS_PHOTO, EXTENSION_DESSIN],
 			tailleMax: 40 * MO
 		},
 		{
@@ -1858,18 +1891,75 @@ var Noyau = (function(exports) {
 		return i < 0 ? "" : nom.slice(i + 1).toLowerCase();
 	}
 	/** Type MIME retenu pour un fichier (les téléphones envoient parfois un type vide). */
+	var MIMES = {
+		jpg: "image/jpeg",
+		jpeg: "image/jpeg",
+		png: "image/png",
+		webp: "image/webp",
+		heic: "image/heic",
+		heif: "image/heif",
+		mp4: "video/mp4",
+		mov: "video/quicktime",
+		m4v: "video/x-m4v",
+		webm: "video/webm",
+		"3gp": "video/3gpp",
+		m4a: "audio/mp4",
+		mp3: "audio/mpeg",
+		aac: "audio/aac",
+		ogg: "audio/ogg",
+		oga: "audio/ogg",
+		opus: "audio/ogg",
+		wav: "audio/wav",
+		amr: "audio/amr"
+	};
 	function mimePour(nom, mimeNavigateur = "") {
 		const ext = extension(nom);
 		if (ext === "glb") return "model/gltf-binary";
-		if (mimeNavigateur.startsWith("image/")) return mimeNavigateur;
-		return {
-			jpg: "image/jpeg",
-			jpeg: "image/jpeg",
-			png: "image/png",
-			webp: "image/webp",
-			heic: "image/heic",
-			heif: "image/heif"
-		}[ext] ?? "application/octet-stream";
+		if (ext === "dessin") return "application/json";
+		const m = mimeNavigateur.split(";")[0].trim().toLowerCase();
+		if (/^(image|video|audio)\/[a-z0-9.+-]+$/.test(m)) return m;
+		return MIMES[ext] ?? "application/octet-stream";
+	}
+	/** Nature d'un fichier, d'après son type puis son extension. */
+	function nature(m) {
+		const ext = extension(m.nom);
+		if (ext === "dessin") return "dessin";
+		if (ext === "glb" || m.mime === "model/gltf-binary") return "modele3d";
+		if (m.mime.startsWith("image/")) return "photo";
+		if (m.mime.startsWith("video/")) return "video";
+		if (m.mime.startsWith("audio/")) return "audio";
+		if (EXTENSIONS_PHOTO.includes(ext)) return "photo";
+		if (EXTENSIONS_VIDEO.includes(ext)) return "video";
+		if (EXTENSIONS_AUDIO.includes(ext)) return "audio";
+		return "autre";
+	}
+	/** Photo panoramique : nommée « Panorama… »/« PANO… », ou au moins deux fois plus large que haute. */
+	function estPanorama(m) {
+		if (nature(m) !== "photo") return false;
+		if (/^pano/i.test(m.nom) || /[_ -]pano/i.test(m.nom)) return true;
+		return !!m.largeur && !!m.hauteur && m.largeur >= 2 * m.hauteur;
+	}
+	/** Nom du dessin modifiable d'une image annotée : « X – annotée.jpg » → « X – annotée.dessin ». */
+	function nomDessin(nomImage) {
+		const i = nomImage.lastIndexOf(".");
+		return (i < 0 ? nomImage : nomImage.slice(0, i)) + ".dessin";
+	}
+	/** Nom de l'image annotée tirée d'une photo : « Cuisine.jpg » → « Cuisine – annotée.jpg ». */
+	function nomAnnotee(nomOriginal) {
+		const i = nomOriginal.lastIndexOf(".");
+		return `${(i < 0 ? nomOriginal : nomOriginal.slice(0, i)).replace(/ – annotée( \(\d+\))?$/, "")} – annotée.jpg`;
+	}
+	/**
+	* Jour de prise d'un média, aaaa-mm-jj : lu dans le nom quand il en contient un
+	* (« Visite 2026-12-21 14-05-12 – photo.jpg », « IMG_20261221_140512.jpg »), sinon date de dépôt.
+	*/
+	function jourDuMedia(m) {
+		const a = /(20\d\d)-(\d\d)-(\d\d)/.exec(m.nom) ?? /(?:^|\D)(20\d\d)(\d\d)(\d\d)(?:\D|$)/.exec(m.nom);
+		if (a) {
+			const [, y, mo, d] = a;
+			if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) return `${y}-${mo}-${d}`;
+		}
+		return m.modifieLe.slice(0, 10);
 	}
 	/** Nom de fichier sans chemin ni caractère gênant, extension conservée. */
 	function nomPropre(nom) {
@@ -2012,6 +2102,7 @@ var Noyau = (function(exports) {
 	exports.DOSSIER_APPLICATION = DOSSIER_APPLICATION;
 	exports.DOSSIER_MEDIAS = DOSSIER_MEDIAS;
 	exports.DOSSIER_NOTES = DOSSIER_NOTES;
+	exports.EXTENSION_DESSIN = EXTENSION_DESSIN;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
@@ -2065,6 +2156,7 @@ var Noyau = (function(exports) {
 	exports.entreesModifiables = entreesModifiables;
 	exports.estOuvert = estOuvert;
 	exports.estOuvre = estOuvre;
+	exports.estPanorama = estPanorama;
 	exports.estTableauConnu = estTableauConnu;
 	exports.estVide = estVide;
 	exports.extension = extension;
@@ -2075,6 +2167,7 @@ var Noyau = (function(exports) {
 	exports.genreEntree = genreEntree;
 	exports.genreValeur = genreValeur;
 	exports.groupeRappel = groupeRappel;
+	exports.jourDuMedia = jourDuMedia;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
 	exports.lettreColonne = lettreColonne;
@@ -2086,7 +2179,10 @@ var Noyau = (function(exports) {
 	exports.memesNotes = memesNotes;
 	exports.mimePour = mimePour;
 	exports.morceaux = morceaux;
+	exports.nature = nature;
 	exports.niveauPourEcart = niveauPourEcart;
+	exports.nomAnnotee = nomAnnotee;
+	exports.nomDessin = nomDessin;
 	exports.nomFerie = nomFerie;
 	exports.nomPropre = nomPropre;
 	exports.normaliser = normaliser;

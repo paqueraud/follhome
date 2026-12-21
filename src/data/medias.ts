@@ -15,6 +15,7 @@ import {
   type ReponseMorceau,
 } from '../noyau/medias.ts';
 import { appelerGet, appelerPost, ErreurScript } from './client.ts';
+import { contenuEnvoi, estLocal } from './envois.ts';
 import { estModeDemo, lireReglages, useReglages, type Reglages } from './reglages.ts';
 
 const NOM_CACHE = 'follhome-medias';
@@ -33,7 +34,7 @@ let demo: MediaDemo[] | null = null;
 /** Chargés à la demande : le générateur de démonstration n'alourdit pas le démarrage. */
 async function mediasDemo(): Promise<MediaDemo[]> {
   if (demo) return demo;
-  const { creerGlbDemo, PHOTOS_DEMO } = await import('../../fixtures/medias-demo.ts');
+  const { creerGlbDemo, PHOTOS_DEMO, VISITE_DEMO } = await import('../../fixtures/medias-demo.ts');
   if (demo) return demo;
   const jour = new Date().toISOString();
   const photos = (['photos-avant', 'photos-travaux'] as const).flatMap((c) =>
@@ -47,8 +48,19 @@ async function mediasDemo(): Promise<MediaDemo[]> {
       blob: () => new Blob([p.svg], { type: 'image/svg+xml' }),
     })),
   );
+  const visite = VISITE_DEMO.map((p, i): MediaDemo => ({
+    id: `demo-visite-${i}`,
+    nom: p.nom,
+    mime: 'image/svg+xml',
+    taille: p.svg.length,
+    modifieLe: jour,
+    categorie: 'visite',
+    ...(i === 0 ? { largeur: 1600, hauteur: 400 } : {}),
+    blob: () => new Blob([p.svg], { type: 'image/svg+xml' }),
+  }));
   const glb = creerGlbDemo();
   demo = [
+    ...visite,
     ...photos,
     {
       id: 'demo-3d-0',
@@ -64,7 +76,10 @@ async function mediasDemo(): Promise<MediaDemo[]> {
 }
 
 function versMedia(m: MediaDemo): Media {
-  return { id: m.id, nom: m.nom, mime: m.mime, taille: m.taille, modifieLe: m.modifieLe };
+  const { categorie: _c, blob: _b, ...media } = m;
+  void _c;
+  void _b;
+  return media;
 }
 
 async function reponseDemo(): Promise<ReponseMedias> {
@@ -87,17 +102,47 @@ export function reinitialiserMediasDemo() {
 // ---------------------------------------------------------------------------
 // Liste
 
+const CLE_LISTE = 'follhome.medias';
+
+export function sourceMedias(r: Reglages): string {
+  return estModeDemo(r) ? 'demo' : `script:${r.urlScript}`;
+}
+
+/** Dernière liste lue, gardée pour l'afficher hors connexion. */
+function listeGardee(source: string): { liste: ReponseMedias; le: number } | undefined {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLE_LISTE) ?? 'null') as {
+      source: string;
+      liste: ReponseMedias;
+      le: number;
+    } | null;
+    return g && g.source === source ? { liste: g.liste, le: g.le } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function lireListeMedias(r: Reglages = lireReglages()): Promise<ReponseMedias> {
+  if (estModeDemo(r)) return reponseDemo();
+  const liste = await appelerGet<ReponseMedias>(r.urlScript, { action: 'medias', jeton: r.jeton });
+  try {
+    localStorage.setItem(CLE_LISTE, JSON.stringify({ source: sourceMedias(r), liste, le: Date.now() }));
+  } catch {
+    // stockage plein
+  }
+  return liste;
+}
+
 export function useMedias() {
   const r = useReglages();
-  const source = estModeDemo(r) ? 'demo' : `script:${r.urlScript}`;
+  const source = sourceMedias(r);
+  const gardee = estModeDemo(r) ? undefined : listeGardee(source);
   return useQuery<ReponseMedias, Error>({
     queryKey: ['medias', source],
-    queryFn: () =>
-      estModeDemo(r)
-        ? reponseDemo()
-        : appelerGet<ReponseMedias>(r.urlScript, { action: 'medias', jeton: r.jeton }),
+    queryFn: () => lireListeMedias(r),
     staleTime: 60_000,
     retry: 1,
+    ...(gardee ? { initialData: gardee.liste, initialDataUpdatedAt: gardee.le } : {}),
   });
 }
 
@@ -131,7 +176,25 @@ async function ecrireCache(cle: string, blob: Blob): Promise<void> {
 
 /** Le fichier complet est-il déjà dans le cache (consultable hors connexion) ? */
 export async function estEnCache(m: Media): Promise<boolean> {
-  return (await lireCache(cleCache(m, 'fichier'))) !== null;
+  if (estLocal(m)) return true;
+  if (typeof caches === 'undefined') return false;
+  try {
+    return (await (await caches.open(NOM_CACHE)).match(cleCache(m, 'fichier'))) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Range un fichier qu'on vient d'envoyer : il reste consultable sans le retélécharger. */
+export async function garderEnCache(m: Media, blob: Blob): Promise<void> {
+  await ecrireCache(cleCache(m, 'fichier'), blob.type ? blob : new Blob([blob], { type: m.mime }));
+}
+
+/** Efface les fichiers gardés pour le hors connexion. */
+export async function viderCacheMedias(): Promise<void> {
+  urls.forEach((u) => URL.revokeObjectURL(u));
+  urls.clear();
+  if (typeof caches !== 'undefined') await caches.delete(NOM_CACHE);
 }
 
 function depuisBase64(b64: string, mime: string): Blob {
@@ -176,6 +239,10 @@ export function estAffichable(m: Media): boolean {
 export async function urlVignette(m: Media, r: Reglages = lireReglages()): Promise<string> {
   const cle = cleCache(m, 'vignette');
   if (urls.has(cle)) return urls.get(cle)!;
+  if (estLocal(m)) {
+    if (!estAffichable(m)) throw new ErreurScript('pas_de_vignette', 'Pas d’aperçu.');
+    return urlPour(cle, await chargerFichier(m, () => {}, r));
+  }
   if (estModeDemo(r)) {
     const d = (await mediasDemo()).find((x) => x.id === m.id);
     if (!d) throw new ErreurScript('fichier_interdit', 'Média introuvable.');
@@ -207,6 +274,13 @@ export async function chargerFichier(
   progres: (part: number) => void = () => {},
   r: Reglages = lireReglages(),
 ): Promise<Blob> {
+  if (estLocal(m)) {
+    // Pas encore envoyé : le fichier est sur l'appareil.
+    const b = await contenuEnvoi(m.id);
+    if (!b) throw new ErreurScript('fichier_introuvable', 'Fichier introuvable sur l’appareil.');
+    progres(1);
+    return b;
+  }
   if (estModeDemo(r)) {
     const d = (await mediasDemo()).find((x) => x.id === m.id);
     if (!d) throw new ErreurScript('fichier_interdit', 'Média introuvable.');
@@ -280,11 +354,17 @@ const MESSAGES_ENVOI: Record<string, string> = {
   fichier_trop_gros: 'Fichier trop gros.',
   taille_invalide: 'Fichier vide.',
   nom_manquant: 'Fichier sans nom.',
-  categorie_inconnue: 'Rubrique inconnue.',
+  categorie_inconnue:
+    'Rubrique inconnue du script : recopiez Code.gs et Noyau.gs (version 1.7.0) puis redéployez.',
   televersement_inconnu: 'Envoi interrompu trop longtemps : recommencez.',
   televersement_echoue: 'Google Drive a refusé l’envoi.',
-  action_inconnue: 'Le script n’est pas à jour (version 1.4.0 nécessaire).',
+  action_inconnue: 'Le script n’est pas à jour (version 1.7.0 nécessaire).',
 };
+
+/** Message lisible pour un code de refus (contrôle fait avant l'envoi). */
+export function messageCode(code: string): string {
+  return MESSAGES_ENVOI[code] ?? code;
+}
 
 export function messageEnvoi(e: unknown): string {
   if (e instanceof ErreurScript) return MESSAGES_ENVOI[e.code] ?? e.message;
@@ -306,12 +386,19 @@ async function avecReprises<T>(f: () => Promise<T>, essais = 3): Promise<T> {
   throw derniere;
 }
 
+/** Reprise d'un envoi interrompu (session Drive encore ouverte : 6 h au plus). */
+export interface SuiviTeleversement {
+  reprise?: { televersement: string; position: number } | undefined;
+  surPosition?: (televersement: string, position: number) => void;
+}
+
 /** Envoie un fichier dans une rubrique. `progres` reçoit une fraction 0..1. */
 export async function televerser(
   categorieId: IdCategorie,
   fichier: File,
   progres: (part: number) => void = () => {},
   r: Reglages = lireReglages(),
+  suivi: SuiviTeleversement = {},
 ): Promise<Media> {
   const v = validerFichier(categorieId, fichier.name, fichier.size, fichier.type);
   if (!v.ok) throw new ErreurScript(v.erreur, MESSAGES_ENVOI[v.erreur] ?? v.erreur);
@@ -333,15 +420,22 @@ export async function televerser(
     return versMedia(m);
   }
 
-  const debut = await appelerPost<{ ok: true; televersement: string }>(r.urlScript, {
-    action: 'televerserDebut',
-    jeton: r.jeton,
-    categorie: categorieId,
-    nom: v.nom,
-    mime: v.mime,
-    taille: fichier.size,
-  });
-  let position = 0;
+  let televersement = suivi.reprise?.televersement;
+  let position = suivi.reprise?.position ?? 0;
+  if (!televersement) {
+    const debut = await appelerPost<{ ok: true; televersement: string }>(r.urlScript, {
+      action: 'televerserDebut',
+      jeton: r.jeton,
+      categorie: categorieId,
+      nom: v.nom,
+      mime: v.mime,
+      taille: fichier.size,
+    });
+    televersement = debut.televersement;
+    position = 0;
+    suivi.surPosition?.(televersement, 0);
+  }
+  progres(position / fichier.size);
   for (;;) {
     const fin = Math.min(fichier.size, position + TAILLE_MORCEAU);
     const donnees = await versBase64(fichier.slice(position, fin));
@@ -349,7 +443,7 @@ export async function televerser(
       appelerPost<{ ok: true; recu?: number; termine?: boolean; media?: Media }>(r.urlScript, {
         action: 'televerserMorceau',
         jeton: r.jeton,
-        televersement: debut.televersement,
+        televersement,
         debut: position,
         donnees,
       }),
@@ -361,6 +455,7 @@ export async function televerser(
     // Drive indique jusqu'où il a reçu : on repart de là.
     position = typeof rep.recu === 'number' && rep.recu > position ? rep.recu : fin;
     progres(position / fichier.size);
+    suivi.surPosition?.(televersement, position);
     if (position >= fichier.size)
       throw new ErreurScript('televersement_echoue', MESSAGES_ENVOI.televersement_echoue!);
   }

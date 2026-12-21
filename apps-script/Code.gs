@@ -19,7 +19,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.6.0';
+var VERSION_SCRIPT = '1.7.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -637,7 +637,8 @@ function saisir_(corps) {
 
 var API_DRIVE = 'https://www.googleapis.com/drive/v3/';
 var API_TELEVERSEMENT = 'https://www.googleapis.com/upload/drive/v3/files';
-var CHAMPS_MEDIA = 'id,name,mimeType,size,modifiedTime,imageMediaMetadata(width,height)';
+var CHAMPS_MEDIA =
+  'id,name,mimeType,size,modifiedTime,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)';
 var DUREE_SESSION_S = 21600; // 6 h, durée maximale de CacheService
 var DUREE_VIGNETTE_S = 21600;
 var TAILLE_MAX_VALEUR_CACHE = 95000; // une valeur de cache est limitée à 100 Ko
@@ -832,6 +833,10 @@ function versMedia_(f) {
   var meta = f.imageMediaMetadata;
   if (meta && meta.width) m.largeur = Number(meta.width);
   if (meta && meta.height) m.hauteur = Number(meta.height);
+  var video = f.videoMediaMetadata;
+  if (video && video.width) m.largeur = Number(video.width);
+  if (video && video.height) m.hauteur = Number(video.height);
+  if (video && video.durationMillis) m.duree = Number(video.durationMillis);
   return m;
 }
 

@@ -130,6 +130,8 @@ interface ElementDrive {
   vignette: boolean;
   largeur?: number;
   hauteur?: number;
+  /** Durée d'une vidéo (ms) : rend videoMediaMetadata. */
+  duree?: number;
 }
 
 type Entetes = Record<string, string>;
@@ -270,7 +272,10 @@ function fauxDrive() {
     modifiedTime: e.modifiedTime,
     parents: e.parents,
     trashed: e.trashed,
-    ...(e.largeur ? { imageMediaMetadata: { width: e.largeur, height: e.hauteur } } : {}),
+    ...(e.largeur && !e.duree ? { imageMediaMetadata: { width: e.largeur, height: e.hauteur } } : {}),
+    ...(e.duree
+      ? { videoMediaMetadata: { width: e.largeur, height: e.hauteur, durationMillis: String(e.duree) } }
+      : {}),
     ...(e.vignette
       ? { thumbnailLink: `https://lh3.googleusercontent.com/drive-storage/vignette-${e.id}=s220` }
       : {}),
@@ -873,7 +878,12 @@ describe('script Apps Script', () => {
 
   describe('photos et maquettes 3D', () => {
     const MIO = 1024 * 1024;
-    const CLES = ['DOSSIER_MEDIAS_PHOTOS_AVANT', 'DOSSIER_MEDIAS_PHOTOS_TRAVAUX', 'DOSSIER_MEDIAS_3D'];
+    const CLES = [
+      'DOSSIER_MEDIAS_VISITE',
+      'DOSSIER_MEDIAS_PHOTOS_AVANT',
+      'DOSSIER_MEDIAS_PHOTOS_TRAVAUX',
+      'DOSSIER_MEDIAS_3D',
+    ];
     const medias = () => s.get({ action: 'medias', jeton: JETON });
     /** Dépose un fichier directement dans Drive (comme un glisser-déposer depuis l'ordinateur). */
     const deposer = (cleDossier: string, name: string, taille: number, autres: Partial<ElementDrive> = {}) =>
@@ -896,12 +906,13 @@ describe('script Apps Script', () => {
       expect(r).toEqual({
         ok: true,
         categories: [
+          { id: 'visite', fichiers: [] },
           { id: 'photos-avant', fichiers: [] },
           { id: 'photos-travaux', fichiers: [] },
           { id: '3d', fichiers: [] },
         ],
       });
-      expect(s.drive.creations()).toBe(5); // follhome, medias, trois catégories
+      expect(s.drive.creations()).toBe(6); // follhome, medias, quatre rubriques
       const follhome = [...s.drive.elements.values()].find((e) => e.name === 'follhome')!;
       expect(follhome.parents).toEqual([s.drive.dossierClasseurs]);
       const avant = s.drive.elements.get(s.props.DOSSIER_MEDIAS_PHOTOS_AVANT!)!;
@@ -909,7 +920,7 @@ describe('script Apps Script', () => {
       expect(s.drive.elements.get(avant.parents[0]!)!.name).toBe('medias');
       for (const cle of CLES) expect(s.props[cle]).toMatch(/^drv/);
       medias();
-      expect(s.drive.creations()).toBe(5);
+      expect(s.drive.creations()).toBe(6);
     });
 
     it('recrée seulement un dossier mis à la corbeille, en retrouvant follhome/medias', () => {
@@ -917,7 +928,7 @@ describe('script Apps Script', () => {
       const ancien = s.props.DOSSIER_MEDIAS_3D!;
       s.drive.elements.get(ancien)!.trashed = true;
       medias();
-      expect(s.drive.creations()).toBe(6);
+      expect(s.drive.creations()).toBe(7);
       expect(s.props.DOSSIER_MEDIAS_3D).not.toBe(ancien);
       expect(s.drive.elements.get(s.props.DOSSIER_MEDIAS_3D!)!.name).toBe('3d');
     });
@@ -931,7 +942,8 @@ describe('script Apps Script', () => {
       deposer('DOSSIER_MEDIAS_3D', 'maison.gltf', 10);
       deposer('DOSSIER_MEDIAS_3D', 'photo.jpg', 10);
       const r = medias();
-      const [avant, travaux, trois] = r.categories;
+      const [visite, avant, travaux, trois] = r.categories;
+      expect(visite.fichiers).toEqual([]);
       expect(avant.fichiers.map((f: { nom: string }) => f.nom)).toEqual([
         'cuisine.PNG',
         'salon.jpg',
@@ -949,6 +961,37 @@ describe('script Apps Script', () => {
       expect(avant.fichiers[0].largeur).toBeUndefined();
       expect(travaux.fichiers).toEqual([]);
       expect(trois.fichiers.map((f: { id: string }) => f.id)).toEqual([glb]);
+    });
+
+    it('visite : vidéos (avec durée), sons et dessins modifiables, pas les autres fichiers', () => {
+      medias();
+      deposer('DOSSIER_MEDIAS_VISITE', 'Visite 2027-01-10 10-00-00 – vidéo.mp4', 50, {
+        mimeType: 'video/mp4',
+        largeur: 1920,
+        hauteur: 1080,
+        duree: 12500,
+      });
+      deposer('DOSSIER_MEDIAS_VISITE', 'Mémo 2027-01-10 10-05-00.m4a', 20, { mimeType: 'audio/mp4' });
+      deposer('DOSSIER_MEDIAS_VISITE', 'Salon – annotée.dessin', 20, { mimeType: 'application/json' });
+      deposer('DOSSIER_MEDIAS_VISITE', 'contrat.pdf', 20);
+      const visite = medias().categories[0];
+      expect(visite.id).toBe('visite');
+      expect(visite.fichiers.map((f: { nom: string }) => f.nom).sort()).toEqual([
+        'Mémo 2027-01-10 10-05-00.m4a',
+        'Salon – annotée.dessin',
+        'Visite 2027-01-10 10-00-00 – vidéo.mp4',
+      ]);
+      const video = visite.fichiers.find((f: { nom: string }) => f.nom.endsWith('.mp4'));
+      expect(video).toMatchObject({ largeur: 1920, hauteur: 1080, duree: 12500 });
+      // Une vidéo de 500 Mo passe, pas au-delà ; un dessin s'envoie aussi dans les photos.
+      const debut = (o: Record<string, unknown>) => s.post({ action: 'televerserDebut', jeton: JETON, ...o });
+      expect(debut({ categorie: 'visite', nom: 'v.mov', taille: 500 * MIO + 1 }).erreur).toBe(
+        'fichier_trop_gros',
+      );
+      expect(debut({ categorie: 'photos-avant', nom: 'v.mp4', taille: 10 }).erreur).toBe('extension_refusee');
+      expect(debut({ categorie: 'photos-avant', nom: 'Salon – annotée.dessin', taille: 10 }).ok).toBe(true);
+      const appel = s.drive.appels.at(-1)!;
+      expect(appel.options.headers!['X-Upload-Content-Type']).toBe('application/json');
     });
 
     it('refuse sans jeton', () => {
@@ -1075,7 +1118,7 @@ describe('script Apps Script', () => {
       expect(Buffer.from(cree.contenu).equals(Buffer.from(octets))).toBe(true);
       // La session est oubliée.
       expect(envoyer(4 * MIO, taille).erreur).toBe('televersement_inconnu');
-      expect(medias().categories[2].fichiers.map((f: { id: string }) => f.id)).toEqual([fin.media.id]);
+      expect(medias().categories[3].fichiers.map((f: { id: string }) => f.id)).toEqual([fin.media.id]);
     });
 
     it('refuse un morceau trop gros, hors du fichier, ou une session inconnue', () => {
@@ -1119,28 +1162,34 @@ describe('script Apps Script', () => {
       expect(s.post({ action: 'corbeille', jeton: JETON, id: photo })).toEqual({ ok: true });
       expect(s.drive.elements.get(photo)!.trashed).toBe(true);
       expect(s.drive.appels.at(-1)!.options.method).toBe('patch');
-      expect(medias().categories[0].fichiers).toEqual([]);
+      expect(medias().categories[1].fichiers).toEqual([]);
       expect(s.post({ action: 'corbeille', jeton: JETON, id: photo }).erreur).toBe('fichier_introuvable');
     });
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.6.0');
-      expect(d.medias.dossiers).toEqual({ 'photos-avant': false, 'photos-travaux': false, '3d': false });
+      expect(d.version).toBe('1.7.0');
+      expect(d.medias.dossiers).toEqual({
+        visite: false,
+        'photos-avant': false,
+        'photos-travaux': false,
+        '3d': false,
+      });
       expect(s.drive.creations()).toBe(0); // le diagnostic ne crée rien
       preparer();
       d = s.get({ action: 'diagnostic', jeton: JETON });
       expect(d.medias).toEqual({
-        dossiers: { 'photos-avant': true, 'photos-travaux': true, '3d': true },
-        fichiers: { 'photos-avant': 1, 'photos-travaux': 0, '3d': 1 },
+        dossiers: { visite: true, 'photos-avant': true, 'photos-travaux': true, '3d': true },
+        fichiers: { visite: 0, 'photos-avant': 1, 'photos-travaux': 0, '3d': 1 },
       });
       expect(JSON.stringify(d)).not.toMatch(/drv\d/);
     });
 
     it('initialiserMedias crée les dossiers et ne journalise que leurs noms', () => {
       s.lancer('initialiserMedias');
-      expect(s.drive.creations()).toBe(5);
+      expect(s.drive.creations()).toBe(6);
       expect(s.journal).toEqual([
+        'Dossier prêt : follhome/medias/visite (0 fichier(s) reconnu(s)).',
         'Dossier prêt : follhome/medias/photos-avant (0 fichier(s) reconnu(s)).',
         'Dossier prêt : follhome/medias/photos-travaux (0 fichier(s) reconnu(s)).',
         'Dossier prêt : follhome/medias/3d (0 fichier(s) reconnu(s)).',

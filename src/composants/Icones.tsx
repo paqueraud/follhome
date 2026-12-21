@@ -154,3 +154,39 @@ export const IconeBanque = (p: Props) => (
     <path d="M3 9l9-5 9 5M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18" />
   </Base>
 );
+
+export const IconeVideo = (p: Props) => (
+  <Base {...p}>
+    <rect x="2" y="6" width="14" height="12" rx="2" />
+    <path d="M16 10l6-3v10l-6-3z" />
+  </Base>
+);
+
+export const IconeMicro = (p: Props) => (
+  <Base {...p}>
+    <rect x="9" y="2" width="6" height="12" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0" />
+    <path d="M12 18v4" />
+  </Base>
+);
+
+export const IconePanorama = (p: Props) => (
+  <Base {...p}>
+    <path d="M2 6c6.5 2 13.5 2 20 0v12c-6.5-2-13.5-2-20 0z" />
+    <path d="M6 15l3-3 3 3 2-2 4 4" />
+  </Base>
+);
+
+export const IconeCrayon = (p: Props) => (
+  <Base {...p}>
+    <path d="M4 20l4-1 11-11-3-3L5 16z" />
+    <path d="M14 6l3 3" />
+  </Base>
+);
+
+export const IconeNuage = (p: Props) => (
+  <Base {...p}>
+    <path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z" />
+    <path d="M12 11v6M9.5 14.5L12 17l2.5-2.5" />
+  </Base>
+);

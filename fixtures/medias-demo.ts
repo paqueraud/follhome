@@ -488,3 +488,34 @@ export const PHOTOS_DEMO: Record<'photos-avant' | 'photos-travaux', PhotoDemo[]>
     { nom: 'idee-terrasse.svg', svg: terrasse },
   ],
 };
+
+/** Panorama fictif (4:1) : une pièce vue sur toute sa largeur. */
+const panorama =
+  `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="400" viewBox="0 0 1600 400">` +
+  `<defs><linearGradient id="Nmur" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4ede1"/><stop offset="1" stop-color="#e2d6c3"/></linearGradient></defs>` +
+  `<rect width="1600" height="400" fill="url(#Nmur)"/>` +
+  `<rect y="300" width="1600" height="100" fill="#a77b52"/>` +
+  `<g stroke="#8c6340" stroke-width="2">` +
+  Array.from({ length: 33 }, (_, i) => `<line x1="${i * 50}" y1="300" x2="${i * 50 - 30}" y2="400"/>`).join(
+    '',
+  ) +
+  `</g>` +
+  [200, 600, 1000, 1400]
+    .map(
+      (x, i) =>
+        `<rect x="${x - 70}" y="70" width="140" height="170" fill="#9cc6e0" stroke="#fff" stroke-width="10"/>` +
+        `<line x1="${x}" y1="70" x2="${x}" y2="240" stroke="#fff" stroke-width="6"/>` +
+        `<text x="${x}" y="280" font-family="sans-serif" font-size="22" text-anchor="middle" fill="#6b5a45">${
+          ['Nord', 'Est', 'Sud', 'Ouest'][i]
+        }</text>`,
+    )
+    .join('') +
+  `<rect x="760" y="210" width="80" height="90" fill="#7a5a3c"/>` +
+  `</svg>`;
+
+/** Médias fictifs de la rubrique « Visite ». */
+export const VISITE_DEMO: PhotoDemo[] = [
+  { nom: 'Panorama 2026-01-10 10-15-00 – séjour.svg', svg: panorama },
+  { nom: 'Visite 2026-01-10 10-20-00 – photo.svg', svg: facade },
+  { nom: 'Visite 2026-01-17 15-02-00 – photo.svg', svg: jardin },
+];

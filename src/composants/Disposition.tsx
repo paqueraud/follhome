@@ -4,6 +4,8 @@ import { NavLink } from 'react-router-dom';
 import { useModele, useModeDemo } from '../data/donnees.ts';
 import { date } from './format.ts';
 import { effacerMessage, useEcrire, useEtatEcritures } from '../data/ecritures.ts';
+import { mettreAJour, useEtatApplication } from '../data/miseAJour.ts';
+import { useEnvoisMedias } from '../data/envois.ts';
 import { NAV_PRINCIPALE, NAV_SECONDAIRE } from './navigation.ts';
 
 function BandeauDemo() {
@@ -24,6 +26,35 @@ function BandeauEtat() {
       {hors ? 'Hors connexion' : 'Actualisation impossible'} : données du {date(data.luLe.slice(0, 10))} à{' '}
       {data.luLe.slice(11, 16)}
       {isFetching ? ' (nouvel essai…)' : ''}
+    </div>
+  );
+}
+
+/** Nouvelle version de l'application publiée : proposée, jamais imposée. */
+function BandeauMiseAJour() {
+  const { miseAJour } = useEtatApplication();
+  if (!miseAJour) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 bg-teal-800 px-4 py-1 text-xs font-medium text-white"
+    >
+      <span className="flex-1">Nouvelle version de l’application disponible.</span>
+      <button type="button" onClick={() => void mettreAJour()} className="min-h-11 px-2 underline">
+        Mettre à jour
+      </button>
+    </div>
+  );
+}
+
+/** Photos, vidéos et suppressions en attente du réseau. */
+function BandeauEnvoisMedias() {
+  const { attente, enCours } = useEnvoisMedias();
+  if (attente === 0) return null;
+  return (
+    <div role="status" className="bg-sky-800 px-4 py-1.5 text-center text-xs font-medium text-white">
+      {attente === 1 ? '1 média' : `${attente} médias`}{' '}
+      {enCours ? 'en cours d’envoi…' : 'en attente du réseau'}
     </div>
   );
 }
@@ -98,6 +129,8 @@ export function Disposition({ children }: { children: ReactNode }) {
           {demo && <BandeauDemo />}
           <BandeauEtat />
           <BandeauEcritures />
+          <BandeauEnvoisMedias />
+          <BandeauMiseAJour />
         </div>
         <main id="contenu" className="mx-auto w-full max-w-2xl flex-1 px-4 pt-4 pb-28 md:pb-10">
           {children}

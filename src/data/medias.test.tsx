@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App.tsx';
 import { TAILLE_MORCEAU, type Media } from '../noyau/medias.ts';
 import { reinitialiserEcritures } from './ecritures.ts';
+import { reinitialiserEnvois } from './envois.ts';
 import { chargerFichier, reinitialiserMediasDemo, televerser } from './medias.ts';
 import { enregistrerReglages, REGLAGES_VIDES, type Reglages } from './reglages.ts';
 
@@ -21,10 +22,11 @@ function afficher(chemin: string) {
   );
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
   reinitialiserEcritures();
   reinitialiserMediasDemo();
+  await reinitialiserEnvois();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -118,17 +120,16 @@ describe('médias avec le script', () => {
 
 describe('écran Photos et 3D (démonstration)', () => {
   it('affiche les rubriques, les vignettes, et ajoute une photo', async () => {
-    afficher('/medias');
+    afficher('/medias?c=photos-avant');
     await screen.findByRole('heading', { name: 'Photos et 3D' });
     const onglets = screen.getByRole('tablist', { name: 'Rubriques' });
-    expect(within(onglets).getAllByRole('tab')).toHaveLength(3);
+    expect(within(onglets).getAllByRole('tab')).toHaveLength(4);
     const liensAvant = () =>
       screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/medias/photos-avant/'));
     await waitFor(() => expect(liensAvant().length).toBeGreaterThan(0));
     const avant = liensAvant();
     const fichier = new File([new Uint8Array(100)], 'veranda.png', { type: 'image/png' });
     fireEvent.change(screen.getByTestId('choisir-fichiers'), { target: { files: [fichier] } });
-    expect(await screen.findByText('envoyé ✓')).toBeInTheDocument();
     await waitFor(() =>
       expect(
         screen
@@ -149,7 +150,7 @@ describe('écran Photos et 3D (démonstration)', () => {
   it('ouvre une photo en plein écran paysage, change de photo, puis revient', async () => {
     // Téléphone tenu en portrait, sans API plein écran (cas de l'iPhone) : le cadre est pivoté.
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('portrait'), media: q }));
-    afficher('/medias');
+    afficher('/medias?c=photos-avant');
     await waitFor(() =>
       expect(
         screen.getAllByRole('link').some((a) => a.getAttribute('href')?.startsWith('/medias/photos-avant/')),
