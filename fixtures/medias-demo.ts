@@ -519,3 +519,64 @@ export const VISITE_DEMO: PhotoDemo[] = [
   { nom: 'Visite 2026-01-10 10-20-00 – photo.svg', svg: facade },
   { nom: 'Visite 2026-01-17 15-02-00 – photo.svg', svg: jardin },
 ];
+
+// ---------------------------------------------------------------------------
+// Rubrique générique fictive : « photos-plans » (dossier créé à la main dans Drive)
+// ---------------------------------------------------------------------------
+
+/** Plan de rez-de-chaussée fictif : pièces en traits, cotes inventées. */
+const planRdc =
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">` +
+  `<rect width="400" height="300" fill="#f7f9fb"/>` +
+  `<g stroke="#c9d5df" stroke-width="1">` +
+  Array.from({ length: 21 }, (_, i) => `<line x1="${i * 20}" y1="0" x2="${i * 20}" y2="300"/>`).join('') +
+  Array.from({ length: 16 }, (_, i) => `<line x1="0" y1="${i * 20}" x2="400" y2="${i * 20}"/>`).join('') +
+  `</g>` +
+  `<g fill="none" stroke="#1f3b57" stroke-width="6">` +
+  `<rect x="40" y="40" width="320" height="220"/>` +
+  `<line x1="200" y1="40" x2="200" y2="170"/><line x1="40" y1="170" x2="160" y2="170"/>` +
+  `<line x1="240" y1="170" x2="360" y2="170"/><line x1="280" y1="170" x2="280" y2="260"/>` +
+  `</g>` +
+  `<g fill="#f7f9fb"><rect x="160" y="166" width="80" height="8"/><rect x="180" y="256" width="40" height="8"/></g>` +
+  `<g font-family="sans-serif" font-size="14" fill="#1f3b57" text-anchor="middle">` +
+  `<text x="120" y="110">Séjour</text><text x="280" y="110">Cuisine</text>` +
+  `<text x="160" y="220">Entrée</text><text x="320" y="220">Bain</text>` +
+  `</g>` +
+  `<text x="200" y="290" font-family="sans-serif" font-size="11" fill="#5b7186" text-anchor="middle">Plan fictif de démonstration</text>` +
+  `</svg>`;
+
+/** Médias fictifs de la rubrique générique « photos-plans ». */
+export const PLANS_DEMO: PhotoDemo[] = [{ nom: 'plan-rez-de-chaussee.svg', svg: planRdc }];
+
+/** Dossier de la rubrique générique de démonstration. */
+export const DOSSIER_PLANS_DEMO = 'photos-plans';
+
+/**
+ * Petit PDF fictif d'une page (PDF 1.4, texte en Helvetica), écrit à la main :
+ * la table des renvois (xref) est calculée à partir des longueurs réelles.
+ */
+export function creerPdfDemo(): string {
+  const flux =
+    'BT /F1 20 Tf 72 760 Td (Plan de demonstration) Tj ET\n' +
+    'BT /F1 12 Tf 72 730 Td (Document fictif genere par le code de FollHome.) Tj ET\n' +
+    '6 w 72 300 450 380 re S\n' +
+    '3 w 297 300 m 297 680 l S 72 490 m 297 490 l S\n';
+  const objets = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${flux.length} >>\nstream\n${flux}endstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const positions: number[] = [];
+  objets.forEach((o, i) => {
+    positions.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objets.length + 1}\n0000000000 65535 f \n`;
+  for (const p of positions) pdf += `${String(p).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objets.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return pdf;
+}

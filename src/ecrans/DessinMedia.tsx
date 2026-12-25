@@ -88,7 +88,9 @@ export function BoutonDessiner({
     await ajouterEnvoi(c.id, new File([serialiser(r.dessin)], nomDessin(nom), { type: 'application/json' }));
     for (const ancien of s.remplace) await demanderCorbeille(c.id, ancien);
     setSession(null);
-    naviguer(`/medias/${c.id}/${encodeURIComponent(versMediaLocal(image).id)}`, { replace: true });
+    naviguer(`/medias/${encodeURIComponent(c.id)}/${encodeURIComponent(versMediaLocal(image).id)}`, {
+      replace: true,
+    });
   };
 
   return (

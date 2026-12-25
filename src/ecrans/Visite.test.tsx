@@ -217,12 +217,54 @@ describe('file d’envoi avec le script', () => {
     });
     expect(screen.getByTestId('etat').textContent).toMatch(/^fichier:Rubrique inconnue du script/);
   });
+
+  it('envoie dans une rubrique créée dans Drive ; un dossier disparu ne bloque rien', async () => {
+    enregistrerReglages(SCRIPT);
+    const corps: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, o?: RequestInit) => {
+        const c = JSON.parse(String(o?.body)) as Record<string, unknown>;
+        corps.push(c);
+        if (c.action === 'televerserDebut' && c.categorie === 'dossier-supprime')
+          return new Response(JSON.stringify({ ok: false, erreur: 'categorie_inconnue' }));
+        if (c.action === 'televerserDebut')
+          return new Response(JSON.stringify({ ok: true, televersement: 't-789' }));
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            termine: true,
+            media: { id: 'id-drive-789', nom: 'p.pdf', mime: 'application/pdf', taille: 1, modifieLe: '' },
+          }),
+        );
+      }),
+    );
+    render(<Etat />);
+    await act(async () => {
+      await ajouterEnvoi('dossier-supprime', new File(['a'], 'a.pdf', { type: 'application/pdf' }));
+      await ajouterEnvoi('photos-plans', new File(['p'], 'p.pdf', { type: 'application/pdf' }));
+      await traiterEnvois();
+    });
+    expect(corps.filter((c) => c.action === 'televerserDebut').map((c) => c.categorie)).toEqual([
+      'dossier-supprime',
+      'photos-plans',
+    ]);
+    expect(screen.getByTestId('etat').textContent).toMatch(/^fichier:Rubrique inconnue du script/);
+    expect(screen.getByTestId('etat').textContent).not.toContain('fichier:ok');
+  });
 });
 
 describe('écran Hors connexion (démonstration)', () => {
   it('télécharge tout et le dit', async () => {
     afficher('/hors-ligne');
     expect(await screen.findByRole('heading', { name: 'Hors connexion' })).toBeInTheDocument();
+    // Une case par rubrique, y compris celles créées dans Drive.
+    expect(await screen.findByRole('checkbox', { name: /^Plans/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Maquettes 3D/ }));
+    expect(screen.getByRole('checkbox', { name: /^Maquettes 3D/ })).not.toBeChecked();
+    expect(JSON.parse(localStorage.getItem('follhome.hors-ligne.rubriques')!)).toMatchObject({
+      decochees: ['3d'],
+    });
     const bouton = await screen.findByRole('button', { name: /^Tout télécharger/ });
     fireEvent.click(bouton);
     expect(

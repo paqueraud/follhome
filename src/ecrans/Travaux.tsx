@@ -1,8 +1,13 @@
-// Travaux : budget global, suivi par lot (repliable) et fiche d'un poste avec la saisie
-// des colonnes modifiables de l'onglet « Détail ».
+// Travaux des deux maisons : chiffres clés de chacune, puis un onglet par maison avec ses postes
+// (lots du classeur, repliables) et leurs tâches (lignes de « Détail »), et la fiche d'une tâche
+// avec la saisie des colonnes modifiables.
+// Vocabulaire : un « poste » de l'application est un lot du classeur, une « tâche » est une ligne
+// de « Détail » (colonne « Poste » du classeur).
 import { valeurSelonLibelle } from '../noyau/genres.ts';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import type { Maison } from '../noyau/schemas.ts';
+import { cheminListe, cheminPoste, maisonDeLAdresse, TAUX_TVA, travauxDe } from './travaux-chemins.ts';
 import { BarreProgression, Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
 import { cellule, date, euros, pourcent } from '../composants/format.ts';
@@ -11,7 +16,7 @@ import { useEcrire } from '../data/ecritures.ts';
 import { STATUTS_TRAVAUX, type Cellule, type StatutTravaux } from '../noyau/cellules.ts';
 import { normaliser } from '../noyau/libelles.ts';
 import { validerEcriture } from '../noyau/ecriture.ts';
-import type { LotTravaux, Poste } from '../noyau/modele.ts';
+import type { LotTravaux, Poste, TravauxMaison } from '../noyau/modele.ts';
 
 // ---------------------------------------------------------------------------
 // Petites briques
@@ -109,10 +114,6 @@ function Puce({ actif, onClick, children }: { actif: boolean; onClick: () => voi
   );
 }
 
-function cheminPoste(p: Pick<Poste, 'lot' | 'poste'>): string {
-  return `/travaux/poste?${new URLSearchParams({ lot: p.lot, poste: p.poste }).toString()}`;
-}
-
 const memeLot = (a: string, b: string) => normaliser(a) === normaliser(b);
 
 // ---------------------------------------------------------------------------
@@ -143,91 +144,149 @@ function regrouper(lots: LotTravaux[], postes: Poste[]): Bloc[] {
   return blocs;
 }
 
-function BudgetGlobal({ lots, postes }: { lots: LotTravaux[]; postes: Poste[] }) {
-  const total = lots.find((l) => l.genre === 'total');
-  const aleas = lots.find((l) => l.genre === 'aleas');
-  const option = lots.find((l) => l.genre === 'option');
-  const somme = (f: (p: Poste) => number | null) =>
-    postes
-      .filter((p) => p.statut !== 'Abandonné' && !normaliser(p.lot).includes('option'))
-      .reduce((s, p) => s + (f(p) ?? 0), 0);
-  // Ligne TOTAL du classeur en priorité ; à défaut, somme des postes.
-  const enveloppe = total?.enveloppe ?? null;
-  const chiffrage = total?.chiffrage ?? somme((p) => p.totalTtc);
+/** Chiffres clés d'une maison : ligne TOTAL du classeur en priorité, sinon somme des tâches. */
+function chiffresMaison(t: TravauxMaison) {
+  const total = t.lots.find((l) => l.genre === 'total');
+  const comptees = t.postes.filter((p) => p.statut !== 'Abandonné' && !normaliser(p.lot).includes('option'));
+  const somme = (f: (p: Poste) => number | null) => comptees.reduce((s, p) => s + (f(p) ?? 0), 0);
   const devis = total?.devis ?? somme((p) => p.devis);
-  const facture = total?.facture ?? somme((p) => p.facture);
   const paye = total?.paye ?? somme((p) => p.paye);
-  const partPaye = devis ? Math.min(1, paye / devis) : null;
-  const avancement = total?.avancement ?? null;
+  const taches = total?.postes ?? comptees.length;
+  const terminees = total?.postesTermines ?? comptees.filter((p) => p.statut === 'Terminé').length;
+  return {
+    total,
+    enveloppe: total?.enveloppe ?? null,
+    chiffrage: total?.chiffrage ?? somme((p) => p.totalTtc),
+    devis,
+    facture: total?.facture ?? somme((p) => p.facture),
+    paye,
+    resteAPayer: devis - paye,
+    partPaye: devis ? Math.min(1, paye / devis) : null,
+    taches,
+    terminees,
+    avancement: total?.avancement ?? (taches ? terminees / taches : null),
+    depassements: t.lots.filter((l) => l.genre === 'lot' && estEnDepassement(l)).length,
+    postes: t.lots.filter((l) => l.genre === 'lot').length,
+  };
+}
 
+function estEnDepassement(l: LotTravaux): boolean {
+  return (l.ecartChiffrage ?? 0) > 0.5 || (l.devis ? (l.ecartDevis ?? 0) > 0.5 : false);
+}
+
+const ROLE_MAISON: Record<Maison, string> = { achat: 'Maison achetée', vente: 'Maison vendue' };
+
+/** Carte des chiffres clés d'une maison (première page des travaux). */
+function ChiffresMaison({
+  t,
+  choisie,
+  onChoisir,
+}: {
+  t: TravauxMaison;
+  choisie: boolean;
+  onChoisir: () => void;
+}) {
+  const c = chiffresMaison(t);
   return (
-    <Carte titre="Budget global">
-      <Montants
-        lignes={[
-          ['Enveloppe', euros(enveloppe)],
-          ['Chiffrage détaillé', euros(chiffrage)],
-          ['Devis retenus', euros(devis)],
-          ['Facturé', euros(facture)],
-          ['Payé', euros(paye)],
-          ['Reste à payer', euros(devis - paye)],
-        ]}
-      />
-      <div className="mt-3 space-y-1">
-        <TexteEcart libelle="Chiffrage par rapport à l’enveloppe" ecart={total?.ecartChiffrage ?? null} />
-        {devis > 0 && (
-          <TexteEcart libelle="Devis par rapport au chiffrage" ecart={total?.ecartDevis ?? null} />
-        )}
-      </div>
-      <div className="mt-4 space-y-3">
-        <div>
-          <p className="mb-1 flex justify-between text-sm">
-            <span>Payé sur les devis retenus</span>
-            <span className="tabular-nums">{pourcent(partPaye)}</span>
-          </p>
-          <BarreProgression part={partPaye} libelle="Payé sur les devis retenus" />
-        </div>
-        <div>
-          <p className="mb-1 flex justify-between text-sm">
-            <span>
-              Avancement
-              {typeof total?.postes === 'number' && (
-                <span className="text-slate-600 dark:text-slate-400">
-                  {' '}
-                  · {total.postesTermines ?? 0} postes terminés sur {total.postes}
-                </span>
-              )}
+    <section
+      aria-label={`Chiffres clés : ${t.nom}`}
+      className={`rounded-2xl bg-white p-4 ring-1 dark:bg-slate-900 ${
+        choisie ? 'ring-2 ring-teal-600 dark:ring-teal-400' : 'ring-slate-200 dark:ring-slate-800'
+      }`}
+    >
+      <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase dark:text-slate-400">
+        {ROLE_MAISON[t.maison]}
+      </p>
+      <h2 className="text-lg font-semibold">{t.nom}</h2>
+      <div className="mt-3">
+        <p className="mb-1 flex items-baseline justify-between gap-2">
+          <span className="text-sm">
+            Avancement
+            <span className="text-slate-600 dark:text-slate-400">
+              {' '}
+              · {c.terminees} {c.terminees > 1 ? 'tâches terminées' : 'tâche terminée'} sur {c.taches}
             </span>
-            <span className="tabular-nums">{pourcent(avancement)}</span>
-          </p>
-          <BarreProgression part={avancement} libelle="Avancement des travaux" />
-        </div>
+          </span>
+          <span className="text-xl font-bold tabular-nums">{pourcent(c.avancement)}</span>
+        </p>
+        <BarreProgression part={c.avancement} libelle={`Avancement : ${t.nom}`} />
       </div>
-      {(aleas || option) && (
-        <ul className="mt-4 space-y-1 border-t border-slate-100 pt-3 text-sm dark:border-slate-800">
-          {aleas && (
-            <li className="flex justify-between gap-2">
-              <span>{aleas.lot} (inclus)</span>
-              <span className="tabular-nums">{euros(aleas.enveloppe ?? aleas.chiffrage)}</span>
-            </li>
+      <div className="mt-4">
+        <Montants
+          lignes={[
+            ['Enveloppe', euros(c.enveloppe)],
+            ['Chiffrage détaillé', euros(c.chiffrage)],
+            ['Devis retenus', euros(c.devis)],
+            ['Facturé', euros(c.facture)],
+            ['Payé', euros(c.paye)],
+            ['Reste à payer', euros(c.resteAPayer)],
+          ]}
+        />
+      </div>
+      <div className="mt-3 space-y-1">
+        <TexteEcart libelle="Chiffrage par rapport à l’enveloppe" ecart={c.total?.ecartChiffrage ?? null} />
+        {c.devis > 0 && (
+          <TexteEcart libelle="Devis par rapport au chiffrage" ecart={c.total?.ecartDevis ?? null} />
+        )}
+        <p className="mb-1 flex justify-between pt-2 text-sm">
+          <span>Payé sur les devis retenus</span>
+          <span className="tabular-nums">{pourcent(c.partPaye)}</span>
+        </p>
+        <BarreProgression part={c.partPaye} libelle={`Payé sur les devis : ${t.nom}`} />
+        <p className="pt-2 text-sm text-slate-700 dark:text-slate-300">
+          {c.postes} {c.postes > 1 ? 'postes' : 'poste'}
+          {c.depassements > 0 && (
+            <span className="font-medium text-red-700 dark:text-red-300">
+              {' '}
+              · <IconeAlerte className="inline size-4 align-text-bottom" /> {c.depassements} en dépassement
+            </span>
           )}
-          {option && (
-            <li className="flex justify-between gap-2">
-              <span>{option.lot}</span>
-              <span className="tabular-nums">{euros(option.chiffrage ?? option.enveloppe)}</span>
-            </li>
-          )}
-        </ul>
+        </p>
+      </div>
+      {!choisie && (
+        <button
+          type="button"
+          onClick={onChoisir}
+          className="mt-3 min-h-11 w-full rounded-xl px-3 text-sm font-semibold text-teal-800 ring-1 ring-slate-300 dark:text-teal-300 dark:ring-slate-700"
+        >
+          Voir les postes de {t.nom}
+        </button>
       )}
-    </Carte>
+    </section>
   );
 }
 
-function BlocLot({ bloc, visibles, ouvert }: { bloc: Bloc; visibles: Poste[]; ouvert: boolean }) {
+/** Maison vendue sans classeur : comment le brancher. */
+function VenteNonConfiguree() {
+  return (
+    <section className="rounded-2xl bg-white p-4 text-sm ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800">
+      <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase dark:text-slate-400">
+        Maison vendue
+      </p>
+      <p className="mt-2">
+        Son classeur des travaux n’est pas encore branché : renseignez son identifiant dans la propriété
+        <strong> ID_TRAVAUX_VENTE</strong> du script (voir le LISEZ-MOI du script), puis actualisez.
+      </p>
+    </section>
+  );
+}
+
+function BlocLot({
+  bloc,
+  visibles,
+  ouvert,
+  maison,
+}: {
+  bloc: Bloc;
+  visibles: Poste[];
+  ouvert: boolean;
+  maison: Maison;
+}) {
   const l = bloc.lot;
   const nb = l?.postes ?? bloc.postes.filter((p) => p.statut !== 'Abandonné').length;
   const termines = l?.postesTermines ?? bloc.postes.filter((p) => p.statut === 'Terminé').length;
   const avancement = l?.avancement ?? (nb ? termines / nb : null);
-  const depasse = (l?.ecartChiffrage ?? 0) > 0.5 || (l?.devis ? (l.ecartDevis ?? 0) > 0.5 : false);
+  const depasse = l ? estEnDepassement(l) : false;
   return (
     <details
       open={ouvert}
@@ -264,14 +323,14 @@ function BlocLot({ bloc, visibles, ouvert }: { bloc: Bloc; visibles: Poste[]; ou
           </>
         ) : (
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Hors suivi par lot · chiffrage {euros(bloc.postes.reduce((s, p) => s + (p.totalTtc ?? 0), 0))}
+            Hors suivi par poste · chiffrage {euros(bloc.postes.reduce((s, p) => s + (p.totalTtc ?? 0), 0))}
           </p>
         )}
       </div>
       <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
         {visibles.map((p) => (
           <li key={`${p.lot}|${p.poste}|${p.ligne}`}>
-            <Link to={cheminPoste(p)} className="flex min-h-14 items-center gap-2 px-4 py-2">
+            <Link to={cheminPoste(p, maison)} className="flex min-h-14 items-center gap-2 px-4 py-2">
               <span className="min-w-0 flex-1">
                 <span
                   className={`block leading-snug ${
@@ -292,7 +351,18 @@ function BlocLot({ bloc, visibles, ouvert }: { bloc: Bloc; visibles: Poste[]; ou
             </Link>
           </li>
         ))}
-        {visibles.length === 0 && <li className="px-4 py-3 text-sm">Aucun poste à afficher dans ce lot.</li>}
+        {visibles.length === 0 && (
+          <li className="px-4 py-3 text-sm">Aucune tâche à afficher dans ce poste.</li>
+        )}
+        <li>
+          <Link
+            to={`/travaux/ajouter-tache?${new URLSearchParams({ maison, lot: bloc.nom }).toString()}`}
+            aria-label={`Ajouter une tâche au poste ${bloc.nom}`}
+            className="flex min-h-12 items-center gap-2 px-4 text-sm font-semibold text-teal-800 dark:text-teal-300"
+          >
+            <span aria-hidden>+</span> Ajouter une tâche
+          </Link>
+        </li>
       </ul>
     </details>
   );
@@ -300,64 +370,153 @@ function BlocLot({ bloc, visibles, ouvert }: { bloc: Bloc; visibles: Poste[]; ou
 
 export function ListeTravaux() {
   const { data: m, isPending, error } = useModele();
-  const [filtre, setFiltre] = useState<StatutTravaux | null>(null);
-  const [masquerTermines, setMasquerTermines] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const maison = maisonDeLAdresse(params);
   if (!m) return isPending && !error ? <Chargement /> : <Erreur message={error?.message ?? ''} />;
 
-  const { lots, postes, aChiffrer } = m.travaux;
-  if (lots.length === 0 && postes.length === 0) {
-    return (
-      <div>
-        <TitreEcran>Travaux</TitreEcran>
-        <Erreur message="Le classeur des travaux n’a pas pu être lu (onglets « Suivi » et « Détail »)." />
+  const choisir = (x: Maison) => setParams(x === 'vente' ? { maison: 'vente' } : {}, { replace: true });
+  const t = travauxDe(m, maison);
+  const onglets: { maison: Maison; t: TravauxMaison | null }[] = [
+    { maison: 'achat', t: m.travaux },
+    { maison: 'vente', t: m.travauxVente },
+  ];
+
+  return (
+    <div>
+      <TitreEcran sousTitre="Maison achetée et maison vendue">Travaux</TitreEcran>
+      <div className="grid gap-3 md:grid-cols-2">
+        <ChiffresMaison t={m.travaux} choisie={maison === 'achat'} onChoisir={() => choisir('achat')} />
+        {m.travauxVente ? (
+          <ChiffresMaison
+            t={m.travauxVente}
+            choisie={maison === 'vente'}
+            onChoisir={() => choisir('vente')}
+          />
+        ) : (
+          <VenteNonConfiguree />
+        )}
       </div>
-    );
-  }
+
+      <div role="tablist" aria-label="Maison" className="mt-6 grid grid-cols-2 gap-2">
+        {onglets.map((o) => {
+          const actif = o.maison === maison;
+          return (
+            <button
+              key={o.maison}
+              type="button"
+              role="tab"
+              id={`onglet-${o.maison}`}
+              aria-selected={actif}
+              aria-controls="postes-maison"
+              onClick={() => choisir(o.maison)}
+              className={`flex min-h-14 flex-col items-center justify-center rounded-xl px-2 text-sm font-semibold ring-1 ${
+                actif
+                  ? 'bg-slate-900 text-white ring-slate-900 dark:bg-white dark:text-slate-900 dark:ring-white'
+                  : 'bg-white text-slate-700 ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
+              }`}
+            >
+              <span className="text-xs font-normal opacity-80">{ROLE_MAISON[o.maison]}</span>
+              <span className="leading-tight">{o.t?.nom ?? 'Non branchée'}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div role="tabpanel" id="postes-maison" aria-labelledby={`onglet-${maison}`} className="mt-4">
+        {t ? <PostesMaison key={maison} t={t} /> : <VenteNonConfiguree />}
+      </div>
+    </div>
+  );
+}
+
+/** Liste des postes d'une maison, avec filtres et ajout. */
+function PostesMaison({ t }: { t: TravauxMaison }) {
+  const [filtre, setFiltre] = useState<StatutTravaux | null>(null);
+  const [masquerTermines, setMasquerTermines] = useState(false);
+  const { lots, postes, aChiffrer, maison } = t;
   const blocs = regrouper(lots, postes);
   const garder = (p: Poste) =>
     (filtre === null || p.statut === filtre) && !(masquerTermines && p.statut === 'Terminé');
   const enFiltre = filtre !== null;
-  const termines = postes.filter((p) => p.statut === 'Terminé').length;
-  const comptes = postes.filter((p) => p.statut !== 'Abandonné').length;
+  const lienAjoutPoste = (
+    <Link
+      to={`/travaux/ajouter-poste?maison=${maison}`}
+      className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white dark:bg-teal-400 dark:text-slate-950"
+    >
+      <span aria-hidden>+</span> Ajouter un poste
+    </Link>
+  );
 
   return (
     <div>
-      <TitreEcran sousTitre={`${termines} postes terminés sur ${comptes}`}>Travaux</TitreEcran>
-      <BudgetGlobal lots={lots} postes={postes} />
-
-      <h2 className="mt-6 mb-2 text-lg font-semibold">Par lot</h2>
-      <div className="mb-1 flex flex-wrap gap-2" role="group" aria-label="Filtrer par statut">
-        <Puce actif={filtre === null} onClick={() => setFiltre(null)}>
-          Tous
-        </Puce>
-        {STATUTS_TRAVAUX.map((s) => (
-          <Puce key={s} actif={filtre === s} onClick={() => setFiltre(filtre === s ? null : s)}>
-            {s}
-          </Puce>
-        ))}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">Postes de {t.nom}</h2>
+        {lienAjoutPoste}
       </div>
-      <label className="mb-3 flex min-h-11 items-center gap-3 text-sm">
-        <input
-          type="checkbox"
-          className="size-5 accent-teal-700"
-          checked={masquerTermines}
-          onChange={(e) => setMasquerTermines(e.target.checked)}
-        />
-        Masquer les postes terminés
-      </label>
+      {lots.length === 0 && postes.length === 0 ? (
+        <Erreur message="Le classeur des travaux de cette maison n’a pas pu être lu (onglets « Suivi » et « Détail »)." />
+      ) : (
+        <>
+          <div className="mb-1 flex flex-wrap gap-2" role="group" aria-label="Filtrer par statut">
+            <Puce actif={filtre === null} onClick={() => setFiltre(null)}>
+              Tous
+            </Puce>
+            {STATUTS_TRAVAUX.map((s) => (
+              <Puce key={s} actif={filtre === s} onClick={() => setFiltre(filtre === s ? null : s)}>
+                {s}
+              </Puce>
+            ))}
+          </div>
+          <label className="mb-3 flex min-h-11 items-center gap-3 text-sm">
+            <input
+              type="checkbox"
+              className="size-5 accent-teal-700"
+              checked={masquerTermines}
+              onChange={(e) => setMasquerTermines(e.target.checked)}
+            />
+            Masquer les tâches terminées
+          </label>
 
-      <div className="space-y-3">
-        {blocs.map((b) => {
-          const visibles = b.postes.filter(garder);
-          if (enFiltre && visibles.length === 0) return null;
-          return (
-            <BlocLot key={`${b.nom}-${enFiltre ? 'f' : ''}`} bloc={b} visibles={visibles} ouvert={enFiltre} />
-          );
-        })}
-        {enFiltre && blocs.every((b) => b.postes.filter(garder).length === 0) && (
-          <p className="text-sm text-slate-600 dark:text-slate-400">Aucun poste « {filtre} ».</p>
-        )}
-      </div>
+          <div className="space-y-3">
+            {blocs.map((b) => {
+              const visibles = b.postes.filter(garder);
+              if (enFiltre && visibles.length === 0) return null;
+              return (
+                <BlocLot
+                  key={`${b.nom}-${enFiltre ? 'f' : ''}`}
+                  bloc={b}
+                  visibles={visibles}
+                  ouvert={enFiltre}
+                  maison={maison}
+                />
+              );
+            })}
+            {enFiltre && blocs.every((b) => b.postes.filter(garder).length === 0) && (
+              <p className="text-sm text-slate-600 dark:text-slate-400">Aucune tâche « {filtre} ».</p>
+            )}
+          </div>
+          {(() => {
+            const aleas = lots.find((l) => l.genre === 'aleas');
+            const option = lots.find((l) => l.genre === 'option');
+            if (!aleas && !option) return null;
+            return (
+              <ul className="mt-4 space-y-1 text-sm">
+                {aleas && (
+                  <li className="flex justify-between gap-2">
+                    <span>{aleas.lot} (inclus)</span>
+                    <span className="tabular-nums">{euros(aleas.enveloppe ?? aleas.chiffrage)}</span>
+                  </li>
+                )}
+                {option && (
+                  <li className="flex justify-between gap-2">
+                    <span>{option.lot}</span>
+                    <span className="tabular-nums">{euros(option.chiffrage ?? option.enveloppe)}</span>
+                  </li>
+                )}
+              </ul>
+            );
+          })()}
+        </>
+      )}
 
       {aChiffrer.length > 0 && (
         <Carte titre="À chiffrer en plus" className="mt-6">
@@ -375,19 +534,35 @@ export function ListeTravaux() {
 // ---------------------------------------------------------------------------
 // Fiche d'un poste
 
-type ColonneDetail = 'statut' | 'entreprise' | 'devis' | 'facture' | 'paye' | 'datePrevue' | 'notes';
+type ColonneDetail =
+  | 'statut'
+  | 'entreprise'
+  | 'devis'
+  | 'facture'
+  | 'paye'
+  | 'datePrevue'
+  | 'notes'
+  | 'quantite'
+  | 'unite'
+  | 'puFourniture'
+  | 'heuresParUnite'
+  | 'metier'
+  | 'tva'
+  | 'hypothese';
 
 const MESSAGES_VALIDATION: Record<string, string> = {
   montant_invalide: 'Montant invalide : saisissez un nombre positif, par exemple 1 234,50.',
   date_invalide: 'Date invalide.',
   statut_invalide: 'Statut inconnu.',
   colonne_interdite: 'Ce champ ne se modifie pas depuis l’application.',
-  cle_manquante: 'Ce poste n’a pas de lot ou de libellé : modification impossible.',
+  cle_manquante: 'Cette tâche n’a pas de poste ou de libellé : modification impossible.',
+  nombre_invalide: 'Nombre invalide : saisissez un nombre positif, par exemple 12,5.',
+  tva_invalide: 'TVA invalide : saisissez par exemple 10 %, 20 % ou 5,5 %.',
 };
 
 const NOMBRE_SAISIE = new Intl.NumberFormat('fr-FR', { useGrouping: false, maximumFractionDigits: 2 });
 
-function useEnregistrer(p: Poste) {
+function useEnregistrer(p: Poste, maison: Maison) {
   const ecrire = useEcrire();
   /** Valide puis envoie ; renvoie un message d'erreur, ou null si c'est parti. */
   return (colonne: ColonneDetail, brut: Cellule): string | null => {
@@ -397,6 +572,7 @@ function useEnregistrer(p: Poste) {
       libelle: p.poste,
       colonne,
       valeur: brut,
+      ...(maison === 'vente' ? { maison } : {}),
     };
     const v = validerEcriture(demande);
     if (!v.ok) return MESSAGES_VALIDATION[v.erreur] ?? 'Valeur refusée.';
@@ -567,36 +743,39 @@ export function FichePoste() {
   const { data: m, isPending, error } = useModele();
   const idListe = useId();
   // Trouvé plus bas ; le hook a besoin d'un poste, on lui passe un substitut tant qu'il manque.
-  const p = m?.travaux.postes.find((x) => memeLot(x.lot, lot) && normaliser(x.poste) === normaliser(nom));
-  const enregistrer = useEnregistrer(p ?? POSTE_VIDE);
+  const maison = maisonDeLAdresse(params);
+  const t = m ? travauxDe(m, maison) : null;
+  const p = t?.postes.find((x) => memeLot(x.lot, lot) && normaliser(x.poste) === normaliser(nom));
+  const enregistrer = useEnregistrer(p ?? POSTE_VIDE, maison);
   const [erreurStatut, setErreurStatut] = useState<string | null>(null);
 
   if (!m) return isPending && !error ? <Chargement /> : <Erreur message={error?.message ?? ''} />;
   const retour = (
     <Link
-      to="/travaux"
+      to={cheminListe(maison)}
       className="inline-flex min-h-11 items-center text-sm font-medium text-teal-800 dark:text-teal-300"
     >
-      ‹ Travaux
+      ‹ Travaux{t ? ` : ${t.nom}` : ''}
     </Link>
   );
-  if (!p) {
+  if (!p || !t) {
     return (
       <div className="space-y-4">
         {retour}
-        <Erreur message="Ce poste n’existe plus dans le classeur des travaux." />
+        <Erreur message="Cette tâche n’existe plus dans le classeur des travaux." />
       </div>
     );
   }
 
-  const entreprises = [
-    ...new Set(m.travaux.postes.map((x) => x.entreprise).filter((e): e is string => !!e)),
-  ].sort((a, b) => a.localeCompare(b, 'fr'));
+  const entreprises = [...new Set(t.postes.map((x) => x.entreprise).filter((e): e is string => !!e))].sort(
+    (a, b) => a.localeCompare(b, 'fr'),
+  );
   const lecture: [string, string][] = [
-    ['Quantité', p.quantite === null ? '—' : cellule(p.quantite)],
-    ['Unité', p.unite ?? '—'],
+    ['Quantité', p.quantite === null ? '—' : `${cellule(p.quantite)}${p.unite ? ` ${p.unite}` : ''}`],
     ['Total TTC (chiffrage)', eurosExact(p.totalTtc)],
-    ['Métier', p.metier ?? '—'],
+  ];
+  const unites = [
+    ...new Set(['forfait', 'm²', 'ml', 'u', ...t.postes.map((x) => x.unite).filter((u): u is string => !!u)]),
   ];
   const detailChiffrage = Object.entries(p.chiffrage);
   // La clé force la remise à zéro des champs quand la valeur enregistrée change.
@@ -615,12 +794,6 @@ export function FichePoste() {
 
       <Carte titre="Chiffrage">
         <Montants lignes={lecture} />
-        {p.hypothese && (
-          <p className="mt-3 text-sm">
-            <span className="text-slate-600 dark:text-slate-400">Hypothèse : </span>
-            {p.hypothese}
-          </p>
-        )}
         {detailChiffrage.length > 0 && (
           <div className="mt-3">
             <Repliable resume="Détail du chiffrage">
@@ -635,6 +808,142 @@ export function FichePoste() {
             </Repliable>
           </div>
         )}
+      </Carte>
+
+      <Carte titre="Détails de la tâche">
+        <div className="space-y-4">
+          <Champ
+            key={k(p.quantite) + 'q'}
+            libelle="Quantité"
+            initial={p.quantite === null ? '' : NOMBRE_SAISIE.format(p.quantite)}
+            enregistrer={(v) => enregistrer('quantite', v)}
+            rendu={({ id, value, onChange, invalide, descr }) => (
+              <input
+                id={id}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                aria-invalid={invalide}
+                aria-describedby={invalide ? descr : undefined}
+                className={`${CHAMP} tabular-nums`}
+              />
+            )}
+          />
+          <Champ
+            key={k(p.unite) + 'u'}
+            libelle="Unité"
+            initial={p.unite ?? ''}
+            enregistrer={(v) => enregistrer('unite', v.trim())}
+            rendu={({ id, value, onChange }) => (
+              <>
+                <input
+                  id={id}
+                  type="text"
+                  list={`${idListe}-unites`}
+                  autoComplete="off"
+                  maxLength={40}
+                  value={value}
+                  onChange={(e) => onChange(e.target.value)}
+                  className={CHAMP}
+                />
+                <datalist id={`${idListe}-unites`}>
+                  {unites.map((u) => (
+                    <option key={u} value={u} />
+                  ))}
+                </datalist>
+              </>
+            )}
+          />
+          <ChampMontant
+            key={k(p.puFourniture) + 'pu'}
+            libelle="Prix unitaire des fournitures HT"
+            valeur={p.puFourniture}
+            enregistrer={(v) => enregistrer('puFourniture', v)}
+          />
+          <Champ
+            key={k(p.heuresParUnite) + 'h'}
+            libelle="Heures de main-d’œuvre par unité"
+            initial={p.heuresParUnite === null ? '' : NOMBRE_SAISIE.format(p.heuresParUnite)}
+            enregistrer={(v) => enregistrer('heuresParUnite', v)}
+            rendu={({ id, value, onChange, invalide, descr }) => (
+              <input
+                id={id}
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                aria-invalid={invalide}
+                aria-describedby={invalide ? descr : undefined}
+                className={`${CHAMP} tabular-nums`}
+              />
+            )}
+          />
+          <Champ
+            key={k(p.metier) + 'm'}
+            libelle="Métier (taux horaire de l’onglet « Taux »)"
+            initial={p.metier ?? ''}
+            enregistrer={(v) => enregistrer('metier', v)}
+            rendu={({ id, value, onChange }) =>
+              t.metiers.length > 0 ? (
+                <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={CHAMP}>
+                  <option value="">Aucun (pas de main-d’œuvre)</option>
+                  {[...new Set([...t.metiers, ...(p.metier ? [p.metier] : [])])].map((x) => (
+                    <option key={x} value={x}>
+                      {x}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id={id}
+                  type="text"
+                  value={value}
+                  onChange={(e) => onChange(e.target.value)}
+                  className={CHAMP}
+                />
+              )
+            }
+          />
+          <Champ
+            key={k(p.tva) + 't'}
+            libelle="TVA"
+            initial={p.tva === null ? '' : String(p.tva)}
+            enregistrer={(v) => enregistrer('tva', v)}
+            rendu={({ id, value, onChange }) => (
+              <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={CHAMP}>
+                <option value="">Non renseignée</option>
+                {[...new Set([...TAUX_TVA, ...(p.tva !== null ? [p.tva] : [])])].map((x) => (
+                  <option key={x} value={String(x)}>
+                    {pourcent(x)}
+                  </option>
+                ))}
+              </select>
+            )}
+          />
+          <Champ
+            key={k(p.hypothese) + 'hy'}
+            libelle="Hypothèse"
+            initial={p.hypothese ?? ''}
+            empile
+            enregistrer={(v) => enregistrer('hypothese', v)}
+            rendu={({ id, value, onChange }) => (
+              <textarea
+                id={id}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                rows={2}
+                maxLength={2000}
+                className="block w-full rounded-xl bg-white p-3 text-base ring-1 ring-slate-300 dark:bg-slate-900 dark:ring-slate-700"
+              />
+            )}
+          />
+        </div>
+        <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">
+          Le total TTC se recalcule dans le classeur après l’envoi.
+        </p>
       </Carte>
 
       <Carte>
@@ -748,6 +1057,9 @@ const POSTE_VIDE: Poste = {
   unite: null,
   totalTtc: null,
   metier: null,
+  puFourniture: null,
+  heuresParUnite: null,
+  tva: null,
   hypothese: null,
   statut: null,
   statutBrut: null,

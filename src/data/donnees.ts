@@ -7,6 +7,9 @@ import { superposer, useEtatEcritures } from './ecritures.ts';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { construireModele } from '../noyau/analyse.ts';
 import { contexteAjout, type ContexteAjout } from '../noyau/ajout.ts';
+import { contexteAjoutTravaux, type ContexteAjoutTravaux } from '../noyau/ajoutTravaux.ts';
+import { ongletsDe } from '../noyau/ecriture.ts';
+import type { Maison } from '../noyau/schemas.ts';
 import { entreesModifiables, type Entree } from '../noyau/entrees.ts';
 import type { Modele, ReponseLire } from '../noyau/modele.ts';
 import { lireScript } from './client.ts';
@@ -87,6 +90,28 @@ export function useContexteAjout() {
     [source, file, demo],
   );
   return useQuery<ReponseLire, Error, ContexteAjout>({
+    queryKey: ['lire', source],
+    queryFn: () => lireDonnees(r),
+    select,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+}
+
+/** Contexte d'ajout de travaux d'une maison (postes, métiers, tâches existantes) ; null sans classeur. */
+export function useContexteAjoutTravaux(maison: Maison) {
+  const r = useReglages();
+  const source = cleSource(r);
+  const { file, demo } = useEtatEcritures();
+  const select = useCallback(
+    (d: ReponseLire) => {
+      const onglets = ongletsDe(superposer(d, source), 'travaux', maison);
+      return onglets ? contexteAjoutTravaux(onglets) : null;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, file, demo, maison],
+  );
+  return useQuery<ReponseLire, Error, ContexteAjoutTravaux | null>({
     queryKey: ['lire', source],
     queryFn: () => lireDonnees(r),
     select,

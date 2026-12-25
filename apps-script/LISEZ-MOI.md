@@ -33,15 +33,16 @@ Le contenu des fichiers se copie depuis GitHub : ouvrez le fichier dans le dép�
 
 **Paramètres du projet → Propriétés du script → Ajouter une propriété du script**.
 
-| Propriété         | Valeur                                                                                        | Quand             |
-| ----------------- | --------------------------------------------------------------------------------------------- | ----------------- |
-| `ID_PRINCIPAL`    | identifiant du classeur principal : la partie de son adresse entre `/d/` et `/edit`           | maintenant        |
-| `ID_TRAVAUX`      | identifiant du classeur des travaux, même principe                                            | maintenant        |
-| `URL_APPLICATION` | adresse de l'application, par exemple `https://<compte>.github.io/follhome/`                  | maintenant        |
-| `BLOQUER_REVENUS` | `true` pour interdire revenus et « Charges » même si l'application les demande, sinon `false` | créée à l'étape 4 |
-| `JETON`           | créé automatiquement à l'étape 4                                                              | étape 4           |
-| `DESTINATAIRES`   | adresses des rappels, séparées par des virgules                                               | étape des rappels |
-| `AGENDA_ID`       | identifiant de l'agenda dédié                                                                 | étape de l'agenda |
+| Propriété          | Valeur                                                                                        | Quand             |
+| ------------------ | --------------------------------------------------------------------------------------------- | ----------------- |
+| `ID_PRINCIPAL`     | identifiant du classeur principal : la partie de son adresse entre `/d/` et `/edit`           | maintenant        |
+| `ID_TRAVAUX`       | identifiant du classeur des travaux, même principe                                            | maintenant        |
+| `ID_TRAVAUX_VENTE` | identifiant du classeur des travaux de la maison vendue (facultatif, version 1.8.0)           | quand il existe   |
+| `URL_APPLICATION`  | adresse de l'application, par exemple `https://<compte>.github.io/follhome/`                  | maintenant        |
+| `BLOQUER_REVENUS`  | `true` pour interdire revenus et « Charges » même si l'application les demande, sinon `false` | créée à l'étape 4 |
+| `JETON`            | créé automatiquement à l'étape 4                                                              | étape 4           |
+| `DESTINATAIRES`    | adresses des rappels, séparées par des virgules                                               | étape des rappels |
+| `AGENDA_ID`        | identifiant de l'agenda dédié                                                                 | étape de l'agenda |
 
 Cliquez sur **Enregistrer les propriétés du script**.
 
@@ -89,23 +90,33 @@ Les photos et les maquettes 3D sont rangées dans votre Google Drive, **à côt�
 <dossier du classeur principal>/
   follhome/
     medias/
+      visite/           photos, vidéos, mémos vocaux et panoramas pris sur place (500 Mo au plus)
       photos-avant/     photos de la maison à l'achat : jpg, jpeg, png, webp, heic, heif (40 Mo au plus)
       photos-travaux/   inspirations, plans, photos des travaux : mêmes formats (40 Mo au plus)
       3d/               maquettes 3D au format .glb uniquement (300 Mo au plus)
+      <autre dossier>/  tout dossier que vous créez vous-même : photos, vidéos et PDF (200 Mo au plus)
 ```
 
+**Nouvelle rubrique : il suffit de créer un sous-dossier dans `follhome/medias`.** Dans Drive, ouvrez `follhome/medias`, puis **Nouveau → Dossier** (par exemple `photos-plans`). Au prochain **Actualiser**, l'écran « Photos et 3D » affiche un bouton de plus, sans recopier le script ni redéployer :
+
+- Le nom affiché vient du nom du dossier : le préfixe `photos-` est retiré, tirets et soulignés deviennent des espaces, la première lettre passe en majuscule (`photos-plans` → « Plans », `photos-projections` → « Projections », `mes_croquis` → « Mes croquis »).
+- Ces rubriques acceptent les photos, les vidéos et les **PDF** (plans d'architecte, devis…), ainsi que les dessins des images annotées. Un PDF s'affiche dans l'application, avec un bouton « Ouvrir » pour le lire en grand.
+- Elles viennent après les quatre rubriques de base, par ordre alphabétique.
+- Ignorés : un dossier dont le nom commence par un point, un dossier à la corbeille, un dossier rangé dans un autre sous-dossier, et un second dossier qui porte le nom d'une rubrique de base (`visite`, `photos-avant`, `photos-travaux`, `3d`).
+- Renommer le dossier renomme la rubrique. Le supprimer la fait disparaître (ses fichiers vont avec lui dans la corbeille de Drive). Un envoi en attente vers un dossier supprimé est signalé « Rubrique inconnue du script » : recréez le dossier puis **Réessayer**, ou **Abandonner**.
+
 - Les fichiers **ne sont jamais partagés par lien**. Le script les lit avec votre compte et les transmet à l'application seulement avec le jeton.
-- Le script ne touche qu'aux fichiers de ces trois dossiers : il refuse tout autre identifiant de fichier.
+- Le script ne touche qu'aux fichiers rangés directement dans un sous-dossier de `follhome/medias` : il refuse tout autre identifiant de fichier.
 - « Supprimer » dans l'application met le fichier dans la **corbeille de Drive** : il reste récupérable 30 jours (Drive → Corbeille → Restaurer).
-- Les identifiants des trois dossiers sont mémorisés automatiquement dans les propriétés du script (`DOSSIER_MEDIAS_PHOTOS_AVANT`, `DOSSIER_MEDIAS_PHOTOS_TRAVAUX`, `DOSSIER_MEDIAS_3D`). Les dossiers sont retrouvés par ces identifiants : les renommer ou les déplacer ne casse rien. Un dossier mis à la corbeille est recréé au prochain appel, sous `follhome/medias` à côté du classeur.
+- Les identifiants de `follhome/medias` et des quatre dossiers de base sont mémorisés automatiquement dans les propriétés du script (`DOSSIER_MEDIAS`, `DOSSIER_MEDIAS_VISITE`, `DOSSIER_MEDIAS_PHOTOS_AVANT`, `DOSSIER_MEDIAS_PHOTOS_TRAVAUX`, `DOSSIER_MEDIAS_3D`). Les dossiers de base sont retrouvés par ces identifiants : les renommer ou les déplacer ne casse rien. Un dossier de base mis à la corbeille est recréé au prochain appel, sous `follhome/medias` à côté du classeur. Les autres sous-dossiers sont relus à chaque fois : rien à mémoriser.
 
 ### Mise en service (une fois, sur l'ordinateur)
 
 1. Recopiez `Code.gs`, `Noyau.gs` **et** `appsscript.json` dans l'éditeur (le manifeste ajoute deux autorisations : Google Drive et les appels externes, avec lesquels le script interroge l'API de Drive).
 2. Choisissez la fonction **initialiserMedias**, puis **Exécuter**. Google redemande les autorisations : acceptez-les comme à l'étape 4 (« Paramètres avancés → Accéder à FollHome »).
-3. Le journal affiche trois lignes « Dossier prêt : follhome/medias/… ». Les dossiers sont visibles dans Drive à côté du classeur.
+3. Le journal affiche une ligne « Dossier prêt : follhome/medias/… » par rubrique. Les dossiers sont visibles dans Drive à côté du classeur.
 4. Mettez à jour le déploiement (voir « Mettre à jour le script » : **Gérer les déploiements → Nouvelle version**). Sans cette étape, l'application reçoit « action_inconnue ».
-5. Dans l'application, **Réglages → Diagnostic** : la rubrique « Médias » doit indiquer les trois dossiers trouvés.
+5. Dans l'application, **Réglages → Diagnostic** : la rubrique « Médias » doit indiquer les dossiers trouvés.
 
 Tant que `initialiserMedias` n'a pas été lancé, l'application peut renvoyer une page d'erreur de Google à la place du JSON : les nouvelles autorisations n'ont pas encore été accordées.
 
@@ -113,7 +124,7 @@ Tant que `initialiserMedias` n'a pas été lancé, l'application peut renvoyer u
 
 Depuis le téléphone, l'application envoie les fichiers un par un, par morceaux de 4 Mo. Pour un grand nombre de photos ou une grosse maquette, passez plutôt par l'ordinateur :
 
-1. Ouvrez [drive.google.com](https://drive.google.com) avec le compte propriétaire des classeurs, puis le dossier `follhome/medias/photos-avant` (ou `photos-travaux`, ou `3d`).
+1. Ouvrez [drive.google.com](https://drive.google.com) avec le compte propriétaire des classeurs, puis le dossier `follhome/medias/photos-avant` (ou `photos-travaux`, `3d`, ou un dossier que vous avez créé).
 2. **Glissez** les fichiers depuis l'explorateur Windows dans la fenêtre du navigateur (ou **Nouveau → Importer des fichiers**). Vous pouvez aussi utiliser Google Drive pour ordinateur et copier les fichiers dans le dossier synchronisé.
 3. Dans l'application, **Actualiser** : les fichiers apparaissent. Seules les extensions acceptées par la catégorie sont affichées (un `.txt` ou un `.gltf` déposé dans ces dossiers est ignoré ; pour la 3D, exportez en `.glb`).
 4. Les vignettes sont calculées par Drive : juste après un dépôt, une photo (surtout HEIC) peut s'afficher quelques minutes sans vignette.
@@ -131,6 +142,12 @@ Depuis le téléphone, l'application envoie les fichiers un par un, par morceaux
   - Jamais une cellule qui contient une formule.
   - Les lignes de revenus et charges seulement si l'option est activée dans l'application et que `BLOQUER_REVENUS` ne vaut pas `true`.
   - Les listes déroulantes du classeur sont reprises dans l'application.
+- **Postes et tâches de travaux** (version 1.8.0), dans le classeur des travaux de chaque maison :
+  - une **tâche** est une ligne de « Détail », insérée après la dernière tâche de son poste par copie de la ligne voisine (formules de chiffrage gardées), puis remplie (quantité, unité, prix unitaire, heures, métier, TVA, hypothèse, statut, entreprise, devis, date, notes) ;
+  - un **poste** est une ligne de « Synthèse » et une de « Suivi » : dans chaque onglet, une ligne est insérée **avant** le dernier poste, recopiée depuis lui, et la ligne du bas devient le nouveau poste. Ainsi les plages des totaux (`SUM(B9:B19)`…) s'agrandissent seules et l'ordre est gardé ;
+  - le script refuse (« structure inattendue ») si le dernier poste n'est pas le même dans les deux onglets, sans rien modifier ;
+  - « Détail » doit garder au moins une tâche (modèle des formules) et ne pas dépasser la ligne 300 couverte par les totaux.
+  - Les détails d'une tâche (quantité, unité, prix unitaire, heures, métier, TVA, hypothèse) se modifient aussi depuis sa fiche.
 - À vérifier une fois : si une formule du classeur compte les lignes d'un tableau sur une plage fermée (par exemple `E46:E90`), une ligne ajoutée **après la dernière** n'y entre pas. Préférez des plages ouvertes (`E46:E`).
 
 ## Avec clasp (facultatif)
@@ -156,17 +173,18 @@ En cas de doute (lien de configuration envoyé au mauvais endroit, téléphone p
 
 ## Dépannage
 
-| Symptôme dans l'application                        | Cause probable et remède                                                                                                                                 |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| « n'a pas répondu en JSON »                        | Adresse `/dev` au lieu de `/exec`, accès qui n'est pas « Tout le monde », ou nouvelles autorisations à accepter : relancez `initialiser` dans l'éditeur. |
-| « Jeton refusé »                                   | Jeton mal copié (espace en trop) ou changé depuis : recopiez-le depuis les propriétés du script.                                                         |
-| « Le script n'a pas de jeton »                     | Lancez `initialiser` dans l'éditeur.                                                                                                                     |
-| « Erreur dans le script (… Classeur introuvable) » | `ID_PRINCIPAL` ou `ID_TRAVAUX` erroné.                                                                                                                   |
-| Diagnostic : « en-têtes introuvables »             | La première colonne du tableau n'est plus « N° » (ou « Lot ») : rétablir le libellé dans le classeur.                                                    |
-| Diagnostic : « Colonne … introuvable »             | Un en-tête a été renommé. Rétablir le libellé, ou adapter `src/noyau/schemas.ts` puis régénérer `Noyau.gs`.                                              |
-| Photos : « fichier_interdit »                      | Le fichier n'est pas directement dans un des trois dossiers `follhome/medias/…`, ou son extension n'est pas acceptée.                                    |
-| Photos : « action_inconnue » ou page d'erreur      | Script pas mis à jour en 1.4.0 ou `initialiserMedias` pas lancé : voir « Photos et 3D ».                                                                 |
-| Données anciennes après une modification à la main | Le script garde les lectures 5 minutes en cache : patientez, puis **Actualiser**.                                                                        |
+| Symptôme dans l'application                        | Cause probable et remède                                                                                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| « n'a pas répondu en JSON »                        | Adresse `/dev` au lieu de `/exec`, accès qui n'est pas « Tout le monde », ou nouvelles autorisations à accepter : relancez `initialiser` dans l'éditeur.                                       |
+| « Jeton refusé »                                   | Jeton mal copié (espace en trop) ou changé depuis : recopiez-le depuis les propriétés du script.                                                                                               |
+| « Le script n'a pas de jeton »                     | Lancez `initialiser` dans l'éditeur.                                                                                                                                                           |
+| « Erreur dans le script (… Classeur introuvable) » | `ID_PRINCIPAL` ou `ID_TRAVAUX` erroné.                                                                                                                                                         |
+| Diagnostic : « en-têtes introuvables »             | La première colonne du tableau n'est plus « N° » (ou « Lot ») : rétablir le libellé dans le classeur.                                                                                          |
+| Diagnostic : « Colonne … introuvable »             | Un en-tête a été renommé. Rétablir le libellé, ou adapter `src/noyau/schemas.ts` puis régénérer `Noyau.gs`.                                                                                    |
+| Photos : « fichier_interdit »                      | Le fichier n'est pas directement dans un sous-dossier de `follhome/medias`, ou son extension n'est pas acceptée par cette rubrique.                                                            |
+| Photos : un dossier créé n'apparaît pas            | Il n'est pas directement dans `follhome/medias`, son nom commence par un point, ou le script est antérieur aux rubriques libres : recopiez `Code.gs` et `Noyau.gs`, puis **Nouvelle version**. |
+| Photos : « action_inconnue » ou page d'erreur      | Script pas mis à jour en 1.4.0 ou `initialiserMedias` pas lancé : voir « Photos et 3D ».                                                                                                       |
+| Données anciennes après une modification à la main | Le script garde les lectures 5 minutes en cache : patientez, puis **Actualiser**.                                                                                                              |
 
 ## Notes partagées entre appareils (version 1.5.0)
 
@@ -198,3 +216,20 @@ Avec l'ancien script, l'application garde les prises de vue de la visite sur l'a
 
 Une vidéo passe par le script en morceaux de 4 Mo : 100 Mo, c'est environ 25 allers-retours, soit
 quelques minutes en 4G. L'envoi reprend où il s'était arrêté si le réseau coupe (dans les 6 h).
+
+## Travaux des deux maisons (version 1.8.0)
+
+La page Travaux montre les chiffres clés de la maison achetée et de la maison vendue, puis un
+onglet par maison avec ses postes et leurs tâches ; on peut y ajouter un poste ou une tâche.
+
+1. Le classeur de la maison vendue a la même structure que celui de la maison achetée. Son titre
+   donne le nom affiché : « <Nom de la maison> – suivi des travaux ».
+2. Copiez son identifiant (partie de l'adresse entre `/d/` et `/edit`) dans la propriété
+   `ID_TRAVAUX_VENTE`.
+3. Recopiez `Code.gs` **et** `Noyau.gs`, enregistrez, puis
+   **Déployer → Gérer les déploiements → crayon → Nouvelle version → Déployer**.
+4. Dans l'application, **Actualiser** : le second onglet de la page Travaux apparaît.
+
+Sans `ID_TRAVAUX_VENTE`, la page explique comment brancher ce classeur ; le reste fonctionne.
+La version 1.8.0 ajoute aussi une rubrique de « Photos et 3D » par sous-dossier de `follhome/medias`
+(voir plus haut).

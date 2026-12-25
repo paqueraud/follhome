@@ -15,3 +15,4 @@ export * from './entrees.ts';
 export * from './genres.ts';
 export * from './medias.ts';
 export * from './notes.ts';
+export * from './ajoutTravaux.ts';

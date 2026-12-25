@@ -143,6 +143,19 @@ export const IconeCube = (p: Props) => (
     <path d="M4 7.5l8 4.5 8-4.5M12 12v9" />
   </Base>
 );
+/** Document (PDF). */
+export const IconeDocument = (p: Props) => (
+  <Base {...p}>
+    <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" />
+    <path d="M14 3v5h5M8.5 13h7M8.5 17h5" />
+  </Base>
+);
+/** Dossier (rubrique créée dans Google Drive). */
+export const IconeDossier = (p: Props) => (
+  <Base {...p}>
+    <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+  </Base>
+);
 export const IconeSignature = (p: Props) => (
   <Base {...p}>
     <path d="M14.5 4.5l5 5L9 20H4v-5z" />

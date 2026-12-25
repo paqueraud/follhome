@@ -10,6 +10,7 @@ import Frise from './ecrans/Frise.tsx';
 import Ajouter from './ecrans/Ajouter.tsx';
 import Finances from './ecrans/Finances.tsx';
 import Entrees from './ecrans/Entrees.tsx';
+import { AjoutPosteTravaux, AjoutTacheTravaux } from './ecrans/AjoutTravaux.tsx';
 import { FichePoste, ListeTravaux } from './ecrans/Travaux.tsx';
 import Conseils from './ecrans/Conseils.tsx';
 import Recherche from './ecrans/Recherche.tsx';
@@ -33,6 +34,8 @@ export default function App() {
         <Route path="/finances/entrees" element={<Entrees />} />
         <Route path="/travaux" element={<ListeTravaux />} />
         <Route path="/travaux/poste" element={<FichePoste />} />
+        <Route path="/travaux/ajouter-poste" element={<AjoutPosteTravaux />} />
+        <Route path="/travaux/ajouter-tache" element={<AjoutTacheTravaux />} />
         <Route path="/conseils" element={<Conseils />} />
         <Route path="/recherche" element={<Recherche />} />
         <Route path="/compromis" element={<Compromis />} />

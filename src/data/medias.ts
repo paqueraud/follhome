@@ -4,10 +4,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CATEGORIES_MEDIAS,
-  categorie as trouverCategorie,
+  definitionCategorie,
+  definitionRecue,
   morceaux,
+  rubriquesDepuisDossiers,
   TAILLE_MORCEAU,
   validerFichier,
+  type CategorieMedia,
   type IdCategorie,
   type Media,
   type ReponseDonnees,
@@ -34,7 +37,8 @@ let demo: MediaDemo[] | null = null;
 /** Chargés à la demande : le générateur de démonstration n'alourdit pas le démarrage. */
 async function mediasDemo(): Promise<MediaDemo[]> {
   if (demo) return demo;
-  const { creerGlbDemo, PHOTOS_DEMO, VISITE_DEMO } = await import('../../fixtures/medias-demo.ts');
+  const { creerGlbDemo, creerPdfDemo, DOSSIER_PLANS_DEMO, PHOTOS_DEMO, PLANS_DEMO, VISITE_DEMO } =
+    await import('../../fixtures/medias-demo.ts');
   if (demo) return demo;
   const jour = new Date().toISOString();
   const photos = (['photos-avant', 'photos-travaux'] as const).flatMap((c) =>
@@ -58,10 +62,30 @@ async function mediasDemo(): Promise<MediaDemo[]> {
     ...(i === 0 ? { largeur: 1600, hauteur: 400 } : {}),
     blob: () => new Blob([p.svg], { type: 'image/svg+xml' }),
   }));
+  const plans = PLANS_DEMO.map((p, i): MediaDemo => ({
+    id: `demo-plans-${i}`,
+    nom: p.nom,
+    mime: 'image/svg+xml',
+    taille: p.svg.length,
+    modifieLe: jour,
+    categorie: DOSSIER_PLANS_DEMO,
+    blob: () => new Blob([p.svg], { type: 'image/svg+xml' }),
+  }));
+  const pdf = creerPdfDemo();
   const glb = creerGlbDemo();
   demo = [
     ...visite,
     ...photos,
+    ...plans,
+    {
+      id: 'demo-plans-pdf',
+      nom: 'Plan de démonstration.pdf',
+      mime: 'application/pdf',
+      taille: pdf.length,
+      modifieLe: jour,
+      categorie: DOSSIER_PLANS_DEMO,
+      blob: () => new Blob([pdf], { type: 'application/pdf' }),
+    },
     {
       id: 'demo-3d-0',
       nom: 'Maison de démonstration.glb',
@@ -82,12 +106,15 @@ function versMedia(m: MediaDemo): Media {
   return media;
 }
 
+/** Sous-dossiers de démonstration en plus des quatre rubriques connues (DOSSIER_PLANS_DEMO). */
+const DOSSIERS_DEMO = ['photos-plans'];
+
 async function reponseDemo(): Promise<ReponseMedias> {
   const liste = await mediasDemo();
   return {
     ok: true,
-    categories: CATEGORIES_MEDIAS.map((c) => ({
-      id: c.id,
+    categories: rubriquesDepuisDossiers(DOSSIERS_DEMO).map((c) => ({
+      ...c,
       fichiers: liste.filter((m) => m.categorie === c.id).map(versMedia),
     })),
   };
@@ -131,6 +158,32 @@ export async function lireListeMedias(r: Reglages = lireReglages()): Promise<Rep
     // stockage plein
   }
   return liste;
+}
+
+/**
+ * Rubriques de la liste reçue, dans son ordre : définitions envoyées par le script, ou (ancien
+ * script, liste pas encore lue) celles des rubriques connues.
+ */
+export function rubriquesDe(liste: ReponseMedias | undefined): CategorieMedia[] {
+  if (!liste) return CATEGORIES_MEDIAS;
+  const r: CategorieMedia[] = [];
+  for (const c of liste.categories) {
+    const d = definitionRecue(c);
+    if (d && !r.some((x) => x.id === d.id)) r.push(d);
+  }
+  return r.length ? r : CATEGORIES_MEDIAS;
+}
+
+/** Rubriques à afficher, et recherche d'une rubrique par son identifiant (paramètre d'adresse). */
+export function useRubriques() {
+  const { data } = useMedias();
+  const rubriques = rubriquesDe(data);
+  return {
+    rubriques,
+    /** Rubrique de la liste ; à défaut, rubrique connue ou générique de ce nom. */
+    trouver: (id: unknown): CategorieMedia | undefined =>
+      rubriques.find((c) => c.id === id) ?? definitionCategorie(id),
+  };
 }
 
 export function useMedias() {
@@ -246,7 +299,9 @@ export async function urlVignette(m: Media, r: Reglages = lireReglages()): Promi
   if (estModeDemo(r)) {
     const d = (await mediasDemo()).find((x) => x.id === m.id);
     if (!d) throw new ErreurScript('fichier_interdit', 'Média introuvable.');
-    return urlPour(cle, d.blob());
+    const b = d.blob();
+    if (!b.type.startsWith('image/')) throw new ErreurScript('pas_de_vignette', 'Pas d’aperçu.');
+    return urlPour(cle, b);
   }
   const enCache = await lireCache(cle);
   if (enCache) return urlPour(cle, enCache);
@@ -355,10 +410,10 @@ const MESSAGES_ENVOI: Record<string, string> = {
   taille_invalide: 'Fichier vide.',
   nom_manquant: 'Fichier sans nom.',
   categorie_inconnue:
-    'Rubrique inconnue du script : recopiez Code.gs et Noyau.gs (version 1.7.0) puis redéployez.',
+    'Rubrique inconnue du script : son dossier n’existe plus dans follhome/medias, ou le script n’est pas à jour (recopiez Code.gs et Noyau.gs puis redéployez).',
   televersement_inconnu: 'Envoi interrompu trop longtemps : recommencez.',
   televersement_echoue: 'Google Drive a refusé l’envoi.',
-  action_inconnue: 'Le script n’est pas à jour (version 1.7.0 nécessaire).',
+  action_inconnue: 'Le script n’est pas à jour (version 1.8.0 nécessaire).',
 };
 
 /** Message lisible pour un code de refus (contrôle fait avant l'envoi). */
@@ -392,6 +447,12 @@ export interface SuiviTeleversement {
   surPosition?: (televersement: string, position: number) => void;
 }
 
+/** Définition d'une rubrique d'après la dernière liste lue (gardée sur l'appareil). */
+function definitionGardee(categorieId: IdCategorie, r: Reglages): CategorieMedia | undefined {
+  const c = listeGardee(sourceMedias(r))?.liste.categories.find((x) => x.id === categorieId);
+  return c ? definitionRecue(c) : undefined;
+}
+
 /** Envoie un fichier dans une rubrique. `progres` reçoit une fraction 0..1. */
 export async function televerser(
   categorieId: IdCategorie,
@@ -400,7 +461,13 @@ export async function televerser(
   r: Reglages = lireReglages(),
   suivi: SuiviTeleversement = {},
 ): Promise<Media> {
-  const v = validerFichier(categorieId, fichier.name, fichier.size, fichier.type);
+  const v = validerFichier(
+    categorieId,
+    fichier.name,
+    fichier.size,
+    fichier.type,
+    definitionGardee(categorieId, r),
+  );
   if (!v.ok) throw new ErreurScript(v.erreur, MESSAGES_ENVOI[v.erreur] ?? v.erreur);
 
   if (estModeDemo(r)) {
@@ -475,5 +542,3 @@ export function useRafraichirMedias() {
   const client = useQueryClient();
   return () => client.invalidateQueries({ queryKey: ['medias'] });
 }
-
-export { trouverCategorie };

@@ -4,6 +4,17 @@
 
 export type Classeur = 'principal' | 'travaux';
 
+/**
+ * Maison dont on suit les travaux : celle qu'on achète (classeur des travaux, ID_TRAVAUX)
+ * ou celle qu'on vend (second classeur de même structure, ID_TRAVAUX_VENTE).
+ */
+export type Maison = 'achat' | 'vente';
+export const MAISONS: Maison[] = ['achat', 'vente'];
+
+export function estMaison(m: unknown): m is Maison {
+  return m === 'achat' || m === 'vente';
+}
+
 export interface SchemaColonne {
   /** Clé interne, stable, utilisée dans le code. */
   cle: string;
@@ -211,7 +222,23 @@ export const SCHEMAS = {
       c('datePrevue', 'Date prévue'),
       c('notes', 'Notes de suivi'),
     ],
-    modifiables: ['statut', 'entreprise', 'devis', 'facture', 'paye', 'datePrevue', 'notes'],
+    modifiables: [
+      'statut',
+      'entreprise',
+      'devis',
+      'facture',
+      'paye',
+      'datePrevue',
+      'notes',
+      // Détails d'une tâche (cellules sans formule ; le script refuse d'écraser une formule).
+      'quantite',
+      'unite',
+      'puFourniture',
+      'heuresParUnite',
+      'metier',
+      'tva',
+      'hypothese',
+    ],
   },
 } satisfies Record<string, SchemaTableau>;
 

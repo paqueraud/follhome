@@ -84,6 +84,10 @@ var Noyau = (function(exports) {
 		return statut !== "Fait" && statut !== "Sans objet";
 	}
 	// src/noyau/schemas.ts
+	var MAISONS = ["achat", "vente"];
+	function estMaison(m) {
+		return m === "achat" || m === "vente";
+	}
 	var c = (cle, libelle, options = {}) => ({
 		cle,
 		libelle,
@@ -276,7 +280,14 @@ var Noyau = (function(exports) {
 				"facture",
 				"paye",
 				"datePrevue",
-				"notes"
+				"notes",
+				"quantite",
+				"unite",
+				"puFourniture",
+				"heuresParUnite",
+				"metier",
+				"tva",
+				"hypothese"
 			]
 		}
 	};
@@ -544,11 +555,16 @@ var Noyau = (function(exports) {
 	}
 	/** Lit un tableau décrit par son schéma, en consignant les problèmes. */
 	function lireTableauNomme(reponse, nom, avertissements) {
+		return lireTableauDans(reponse[SCHEMAS[nom].classeur], nom, avertissements);
+	}
+	/** Comme lireTableauNomme, dans des onglets donnés ; `prefixe` précise l'onglet des avertissements. */
+	function lireTableauDans(onglets, nom, avertissements, prefixe = "") {
 		const schema = SCHEMAS[nom];
-		const grille = trouverOnglet(reponse[schema.classeur], schema.onglet);
+		const nomOnglet = prefixe + schema.onglet;
+		const grille = trouverOnglet(onglets, schema.onglet);
 		if (!grille) {
 			avertissements.push({
-				onglet: schema.onglet,
+				onglet: nomOnglet,
 				message: "Onglet introuvable.",
 				gravite: "erreur"
 			});
@@ -557,22 +573,22 @@ var Noyau = (function(exports) {
 		const tableau = lireTableau(grille, schema);
 		if (!tableau) {
 			avertissements.push({
-				onglet: schema.onglet,
+				onglet: nomOnglet,
 				message: `Ligne d’en-têtes introuvable (première colonne « ${schema.premiere} » attendue).`,
 				gravite: "erreur"
 			});
 			return null;
 		}
 		for (const m of tableau.manquantes) avertissements.push({
-			onglet: schema.onglet,
+			onglet: nomOnglet,
 			message: `Colonne « ${m.libelle} » introuvable.`,
 			gravite: m.requise ? "erreur" : "info"
 		});
 		return tableau;
 	}
 	var v = (l, cle) => l.valeurs[cle] ?? null;
-	var texte = (l, cle) => enTexte(v(l, cle));
-	var nombre$1 = (l, cle) => enNombre(v(l, cle));
+	var texte$1 = (l, cle) => enTexte(v(l, cle));
+	var nombre$2 = (l, cle) => enNombre(v(l, cle));
 	var date = (l, cle) => enDate(v(l, cle));
 	/** Un contrôle de cohérence vide ou « OK » n'est pas un avertissement. */
 	function avertissementCoherence(c) {
@@ -586,13 +602,13 @@ var Noyau = (function(exports) {
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
 			date: date(l, "date"),
-			libelle: texte(l, "libelle") ?? "",
-			responsable: texte(l, "responsable"),
+			libelle: texte$1(l, "libelle") ?? "",
+			responsable: texte$1(l, "responsable"),
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			alerte: texte(l, "alerte"),
-			commentFaire: texte(l, "commentFaire"),
-			regle: texte(l, "regle"),
+			alerte: texte$1(l, "alerte"),
+			commentFaire: texte$1(l, "commentFaire"),
+			regle: texte$1(l, "regle"),
 			avertissement: avertissementCoherence(v(l, "controle"))
 		}));
 	}
@@ -606,20 +622,20 @@ var Noyau = (function(exports) {
 			return {
 				n,
 				ligne: l.ligne,
-				categorie: texte(l, "categorie"),
-				libelle: texte(l, "libelle") ?? "",
+				categorie: texte$1(l, "categorie"),
+				libelle: texte$1(l, "libelle") ?? "",
 				statut: enStatut(v(l, "statut")),
 				statutBrut: texteStatut(v(l, "statut")),
 				dateCible: date(l, "dateCible") ?? (p ? date(p, "dateCible") : null),
-				alerte: texte(l, "alerte"),
+				alerte: texte$1(l, "alerte"),
 				faitLe: date(l, "faitLe"),
-				notes: texte(l, "notes"),
-				responsable: p ? texte(p, "responsable") : null,
-				avecQui: p ? texte(p, "avecQui") : null,
-				commentFaire: p ? texte(p, "commentFaire") : null,
-				impact: p ? texte(p, "impact") : null,
-				repere: p ? texte(p, "repere") : null,
-				decalage: p ? nombre$1(p, "decalage") : null
+				notes: texte$1(l, "notes"),
+				responsable: p ? texte$1(p, "responsable") : null,
+				avecQui: p ? texte$1(p, "avecQui") : null,
+				commentFaire: p ? texte$1(p, "commentFaire") : null,
+				impact: p ? texte$1(p, "impact") : null,
+				repere: p ? texte$1(p, "repere") : null,
+				decalage: p ? nombre$2(p, "decalage") : null
 			};
 		});
 	}
@@ -629,13 +645,13 @@ var Noyau = (function(exports) {
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
 			echeance: date(l, "echeance"),
-			libelle: texte(l, "libelle") ?? "",
+			libelle: texte$1(l, "libelle") ?? "",
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			alerte: texte(l, "alerte"),
-			risque: texte(l, "risque"),
-			parade: texte(l, "parade"),
-			qui: texte(l, "qui")
+			alerte: texte$1(l, "alerte"),
+			risque: texte$1(l, "risque"),
+			parade: texte$1(l, "parade"),
+			qui: texte$1(l, "qui")
 		}));
 	}
 	function lireAstuces(t) {
@@ -643,14 +659,14 @@ var Noyau = (function(exports) {
 		return t.lignes.map((l) => ({
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
-			theme: texte(l, "theme"),
-			libelle: texte(l, "libelle") ?? "",
-			quand: texte(l, "quand"),
-			gain: texte(l, "gain"),
+			theme: texte$1(l, "theme"),
+			libelle: texte$1(l, "libelle") ?? "",
+			quand: texte$1(l, "quand"),
+			gain: texte$1(l, "gain"),
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			commentFaire: texte(l, "commentFaire"),
-			vigilance: texte(l, "vigilance")
+			commentFaire: texte$1(l, "commentFaire"),
+			vigilance: texte$1(l, "vigilance")
 		}));
 	}
 	function lireIdees(t) {
@@ -658,21 +674,21 @@ var Noyau = (function(exports) {
 		return t.lignes.map((l) => ({
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
-			theme: texte(l, "theme"),
-			libelle: texte(l, "libelle") ?? "",
-			priorite: texte(l, "priorite"),
-			pourquoi: texte(l, "pourquoi"),
-			comment: texte(l, "comment")
+			theme: texte$1(l, "theme"),
+			libelle: texte$1(l, "libelle") ?? "",
+			priorite: texte$1(l, "priorite"),
+			pourquoi: texte$1(l, "pourquoi"),
+			comment: texte$1(l, "comment")
 		}));
 	}
 	function lireEcheancier(t) {
 		if (!t) return [];
-		return t.lignes.filter((l) => date(l, "date") !== null || nombre$1(l, "capitalRestant") !== null).map((l) => ({
+		return t.lignes.filter((l) => date(l, "date") !== null || nombre$2(l, "capitalRestant") !== null).map((l) => ({
 			n: enNumero(v(l, "n")),
 			date: date(l, "date"),
-			phase: texte(l, "phase"),
-			totalDecaisse: nombre$1(l, "totalDecaisse"),
-			capitalRestant: nombre$1(l, "capitalRestant"),
+			phase: texte$1(l, "phase"),
+			totalDecaisse: nombre$2(l, "totalDecaisse"),
+			capitalRestant: nombre$2(l, "capitalRestant"),
 			detail: l.autres
 		}));
 	}
@@ -686,21 +702,21 @@ var Noyau = (function(exports) {
 	function lireLots(t) {
 		if (!t) return [];
 		return t.lignes.map((l) => {
-			const lot = texte(l, "lot") ?? "";
+			const lot = texte$1(l, "lot") ?? "";
 			return {
 				ligne: l.ligne,
 				lot,
 				genre: genreLot(lot),
-				enveloppe: nombre$1(l, "enveloppe"),
-				chiffrage: nombre$1(l, "chiffrage"),
-				ecartChiffrage: nombre$1(l, "ecartChiffrage"),
-				devis: nombre$1(l, "devis"),
-				ecartDevis: nombre$1(l, "ecartDevis"),
-				facture: nombre$1(l, "facture"),
-				paye: nombre$1(l, "paye"),
-				postes: nombre$1(l, "postes"),
-				postesTermines: nombre$1(l, "postesTermines"),
-				avancement: nombre$1(l, "avancement")
+				enveloppe: nombre$2(l, "enveloppe"),
+				chiffrage: nombre$2(l, "chiffrage"),
+				ecartChiffrage: nombre$2(l, "ecartChiffrage"),
+				devis: nombre$2(l, "devis"),
+				ecartDevis: nombre$2(l, "ecartDevis"),
+				facture: nombre$2(l, "facture"),
+				paye: nombre$2(l, "paye"),
+				postes: nombre$2(l, "postes"),
+				postesTermines: nombre$2(l, "postesTermines"),
+				avancement: nombre$2(l, "avancement")
 			};
 		});
 	}
@@ -723,21 +739,24 @@ var Noyau = (function(exports) {
 			}
 			return {
 				ligne: l.ligne,
-				lot: texte(l, "lot") ?? "",
-				poste: texte(l, "poste") ?? "",
-				quantite: nombre$1(l, "quantite"),
-				unite: texte(l, "unite"),
-				totalTtc: nombre$1(l, "totalTtc"),
-				metier: texte(l, "metier"),
-				hypothese: texte(l, "hypothese"),
+				lot: texte$1(l, "lot") ?? "",
+				poste: texte$1(l, "poste") ?? "",
+				quantite: nombre$2(l, "quantite"),
+				unite: texte$1(l, "unite"),
+				totalTtc: nombre$2(l, "totalTtc"),
+				metier: texte$1(l, "metier"),
+				puFourniture: nombre$2(l, "puFourniture"),
+				heuresParUnite: nombre$2(l, "heuresParUnite"),
+				tva: nombre$2(l, "tva"),
+				hypothese: texte$1(l, "hypothese"),
 				statut: enStatutTravaux(v(l, "statut")),
 				statutBrut: texteStatut(v(l, "statut")),
-				entreprise: texte(l, "entreprise"),
-				devis: nombre$1(l, "devis"),
-				facture: nombre$1(l, "facture"),
-				paye: nombre$1(l, "paye"),
+				entreprise: texte$1(l, "entreprise"),
+				devis: nombre$2(l, "devis"),
+				facture: nombre$2(l, "facture"),
+				paye: nombre$2(l, "paye"),
 				datePrevue: date(l, "datePrevue"),
-				notes: texte(l, "notes"),
+				notes: texte$1(l, "notes"),
 				chiffrage
 			};
 		});
@@ -810,6 +829,43 @@ var Noyau = (function(exports) {
 		}
 		return chiffres;
 	}
+	/** Nom affiché d'une maison : titre de son classeur, sinon un nom générique. */
+	function nomMaison(reponse, maison) {
+		const nom = reponse.nomsTravaux?.[maison]?.trim();
+		if (nom) return nom;
+		return maison === "achat" ? "Maison achetée" : "Maison vendue";
+	}
+	/** Nom de maison tiré du titre d'un classeur : « X – suivi des travaux » → « X ». */
+	function nomDepuisTitre(titre) {
+		return titre.replace(/\s*[–—-]\s*suivi des travaux.*$/i, "").trim();
+	}
+	/** Première colonne de l'onglet « Taux » (métiers), sous l'en-tête « Métier ». */
+	function lireMetiers(onglets) {
+		const grille = trouverOnglet(onglets, "Taux") ?? [];
+		const i = grille.findIndex((l) => memeLibelle(l[0] ?? null, "Métier"));
+		if (i < 0) return [];
+		const metiers = [];
+		for (const l of grille.slice(i + 1)) {
+			const t = enTexte(l[0] ?? null);
+			if (!t) break;
+			if (!metiers.includes(t)) metiers.push(t);
+		}
+		return metiers;
+	}
+	/** Travaux d'une maison, à partir des onglets de son classeur. */
+	function construireTravaux(onglets, maison, nom, avertissements) {
+		const prefixe = maison === "vente" ? `${nom} : ` : "";
+		const grilleSuivi = trouverOnglet(onglets, "Suivi");
+		return {
+			maison,
+			nom,
+			resume: grilleSuivi && lireBlocLibelleValeur(grilleSuivi, "EN RÉSUMÉ") || [],
+			lots: lireLots(lireTableauDans(onglets, "suiviLots", avertissements, prefixe)),
+			aChiffrer: grilleSuivi ? lireListe(grilleSuivi, "À CHIFFRER EN PLUS") : [],
+			postes: lirePostes(lireTableauDans(onglets, "detail", avertissements, prefixe)),
+			metiers: lireMetiers(onglets)
+		};
+	}
 	function construireModele(reponse) {
 		const avertissements = reponse.avertissements.map((message) => ({
 			onglet: "",
@@ -845,7 +901,6 @@ var Noyau = (function(exports) {
 			message: "Bloc « DATES CLÉS CALCULÉES » introuvable.",
 			gravite: "info"
 		});
-		const grilleSuivi = trouverOnglet(reponse.travaux, "Suivi");
 		const references = ONGLETS_REFERENCE.flatMap(({ classeur, onglet }) => {
 			const g = trouverOnglet(reponse[classeur], onglet);
 			return g ? [tableReference(classeur, onglet, g)] : [];
@@ -864,12 +919,8 @@ var Noyau = (function(exports) {
 			astuces: lireAstuces(lire("astuces")),
 			idees: lireIdees(lire("divers")),
 			echeancier: lireEcheancier(lire("echeancier")),
-			travaux: {
-				resume: grilleSuivi && lireBlocLibelleValeur(grilleSuivi, "EN RÉSUMÉ") || [],
-				lots: lireLots(lire("suiviLots")),
-				aChiffrer: grilleSuivi ? lireListe(grilleSuivi, "À CHIFFRER EN PLUS") : [],
-				postes: lirePostes(lire("detail"))
-			},
+			travaux: construireTravaux(reponse.travaux, "achat", nomMaison(reponse, "achat"), avertissements),
+			travauxVente: reponse.travauxVente ? construireTravaux(reponse.travauxVente, "vente", nomMaison(reponse, "vente"), avertissements) : null,
 			references,
 			charges: grilleCharges ? tableReference("principal", ONGLET_CHARGES, grilleCharges) : null,
 			avertissements
@@ -1090,13 +1141,21 @@ var Noyau = (function(exports) {
 		return echeancesOuvertes(elements, aujourdhui).filter((e) => e.ecart < 0 || regles.seuils.includes(e.ecart) || e.avertissement !== null && e.ecart === regles.seuilAvertissement);
 	}
 	// src/noyau/ecriture.ts
-	var LONGUEUR_TEXTE_MAX$1 = 2e3;
+	var LONGUEUR_TEXTE_MAX$2 = 2e3;
 	var COLONNES_DATE = /* @__PURE__ */ new Set(["faitLe", "datePrevue"]);
 	var COLONNES_MONTANT = /* @__PURE__ */ new Set([
 		"devis",
 		"facture",
-		"paye"
+		"paye",
+		"puFourniture"
 	]);
+	/** Nombres positifs sans arrondi au centime. */
+	var COLONNES_NOMBRE = /* @__PURE__ */ new Set(["quantite", "heuresParUnite"]);
+	/** Onglets d'une réponse « lire » pour un classeur et une maison (null si absents). */
+	function ongletsDe(reponse, classeur, maison = "achat") {
+		if (classeur === "principal") return reponse.principal;
+		return maison === "vente" ? reponse.travauxVente ?? null : reponse.travaux;
+	}
 	function estTableauConnu(t) {
 		return typeof t === "string" && Object.prototype.hasOwnProperty.call(SCHEMAS, t);
 	}
@@ -1118,6 +1177,10 @@ var Noyau = (function(exports) {
 		if (typeof d.libelle !== "string") return {
 			ok: false,
 			erreur: "libelle_manquant"
+		};
+		if (d.maison !== void 0 && (!estMaison(d.maison) || schema.classeur !== "travaux")) return {
+			ok: false,
+			erreur: "maison_invalide"
 		};
 		const v = d.valeur ?? null;
 		if (d.colonne === "statut") {
@@ -1154,10 +1217,37 @@ var Noyau = (function(exports) {
 				erreur: "montant_invalide"
 			};
 		}
+		if (COLONNES_NOMBRE.has(d.colonne)) {
+			const n = enNombre(v);
+			return n !== null && n >= 0 && n < 1e7 ? {
+				ok: true,
+				valeur: Math.round(n * 1e3) / 1e3
+			} : {
+				ok: false,
+				erreur: "nombre_invalide"
+			};
+		}
+		if (d.colonne === "tva") {
+			const n = enTva(v);
+			return n !== null ? {
+				ok: true,
+				valeur: n
+			} : {
+				ok: false,
+				erreur: "tva_invalide"
+			};
+		}
 		return {
 			ok: true,
-			valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX$1)
+			valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX$2)
 		};
+	}
+	/** Taux de TVA en fraction : 0,1, « 10 », « 10 % » et « 5,5 % » sont acceptés. */
+	function enTva(v) {
+		const n = enNombre(typeof v === "string" ? v.replace("%", "").trim() : v);
+		if (n === null || n < 0) return null;
+		const fraction = n > 1 ? n / 100 : n;
+		return fraction <= .3 ? Math.round(fraction * 1e4) / 1e4 : null;
 	}
 	/**
 	* Écritures à faire réellement pour une demande, règles métier comprises :
@@ -1184,11 +1274,13 @@ var Noyau = (function(exports) {
 		const suivante = {
 			...reponse,
 			principal: { ...reponse.principal },
-			travaux: { ...reponse.travaux }
+			travaux: { ...reponse.travaux },
+			...reponse.travauxVente ? { travauxVente: { ...reponse.travauxVente } } : {}
 		};
 		for (const e of ecritures) {
 			const schema = SCHEMAS[e.tableau];
-			const onglets = suivante[schema.classeur];
+			const onglets = ongletsDe(suivante, schema.classeur, e.maison);
+			if (!onglets) return null;
 			const nomOnglet = Object.keys(onglets).find((k) => normaliser(k) === normaliser(schema.onglet));
 			if (nomOnglet === void 0) return null;
 			const grille = copierGrille(onglets[nomOnglet] ?? []);
@@ -1209,7 +1301,7 @@ var Noyau = (function(exports) {
 	// src/noyau/ajout.ts
 	var TITRE_DATES_CLES = "DATES CLÉS CALCULÉES";
 	var LONGUEUR_LIBELLE_MAX = 300;
-	var LONGUEUR_TEXTE_MAX = 2e3;
+	var LONGUEUR_TEXTE_MAX$1 = 2e3;
 	var DECALAGE_MAX = 3650;
 	/** Lit les repères datés de « Jalons », avec leur position (pour écrire une formule). */
 	function lireReperes(grille) {
@@ -1310,7 +1402,7 @@ var Noyau = (function(exports) {
 			]).sort((a, b) => a.localeCompare(b, "fr"))
 		};
 	}
-	var texteOptionnel = (v, max = LONGUEUR_TEXTE_MAX) => typeof v === "string" ? v.trim().slice(0, max) : "";
+	var texteOptionnel = (v, max = LONGUEUR_TEXTE_MAX$1) => typeof v === "string" ? v.trim().slice(0, max) : "";
 	/** Vérifie et normalise une demande d'ajout. */
 	function validerAjout(brut, c) {
 		const d = brut ?? {};
@@ -1832,6 +1924,7 @@ var Noyau = (function(exports) {
 		"wav",
 		"amr"
 	];
+	var EXTENSION_PDF = "pdf";
 	/** Dessin modifiable qui accompagne une image annotée. */
 	var EXTENSION_DESSIN = "dessin";
 	var CATEGORIES_MEDIAS = [
@@ -1877,14 +1970,106 @@ var Noyau = (function(exports) {
 			tailleMax: 300 * MO
 		}
 	];
+	/** Taille maximale d'un fichier dans une rubrique générique. */
+	var TAILLE_MAX_GENERIQUE = 200 * MO;
+	var LONGUEUR_MAX_DOSSIER = 100;
+	/**
+	* Nom de sous-dossier utilisable comme rubrique : ni vide, ni caché (commençant par un point),
+	* sans caractère de contrôle ni barre oblique, de 100 caractères au plus.
+	*/
+	function dossierValide(nom) {
+		if (typeof nom !== "string") return false;
+		const n = nom.trim();
+		if (!n || nom.length > LONGUEUR_MAX_DOSSIER || n.charAt(0) === "." || n === "__proto__") return false;
+		for (let i = 0; i < nom.length; i++) {
+			const c = nom.charCodeAt(i);
+			if (c < 32 || c === 127) return false;
+		}
+		return n.indexOf("/") < 0 && n.indexOf("\\") < 0;
+	}
+	/**
+	* Nom affiché d'une rubrique tiré du nom de son dossier : préfixe « photos- » retiré, tirets
+	* et soulignés changés en espaces, majuscule initiale. « photos-plans » → « Plans »,
+	* « mes_croquis » → « Mes croquis ».
+	*/
+	function libelleDossier(dossier) {
+		const n = (/^photos[-_ ]./i.test(dossier) ? dossier.slice(7) : dossier).replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim() || dossier.trim();
+		return n.charAt(0).toUpperCase() + n.slice(1);
+	}
+	/** Rubrique « générique » d'un sous-dossier créé à la main ; undefined si le nom ne convient pas. */
+	function categorieGenerique(dossier) {
+		if (!dossierValide(dossier)) return void 0;
+		return {
+			id: dossier,
+			nom: libelleDossier(dossier),
+			description: `Photos, vidéos et PDF du dossier « ${dossier} » de Google Drive.`,
+			dossier,
+			genre: "dossier",
+			extensions: [
+				...EXTENSIONS_PHOTO,
+				...EXTENSIONS_VIDEO,
+				EXTENSION_PDF,
+				EXTENSION_DESSIN
+			],
+			tailleMax: TAILLE_MAX_GENERIQUE
+		};
+	}
+	/**
+	* Rubriques à partir des noms des sous-dossiers de follhome/medias : les rubriques connues
+	* d'abord, dans leur ordre, puis les autres par ordre alphabétique (noms non valides et
+	* doublons écartés).
+	*/
+	function rubriquesDepuisDossiers(noms) {
+		const vus = [];
+		const generiques = [];
+		for (const nom of noms) {
+			if (typeof nom !== "string" || categorie(nom) || vus.indexOf(nom) >= 0) continue;
+			const c = categorieGenerique(nom);
+			if (!c) continue;
+			vus.push(nom);
+			generiques.push(c);
+		}
+		generiques.sort((a, b) => a.nom.localeCompare(b.nom, "fr") || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		return CATEGORIES_MEDIAS.concat(generiques);
+	}
 	/**
 	* Taille d'un morceau échangé avec le script (téléversement et téléchargement) :
 	* 4 Mio, multiple de 256 Kio comme l'exige le téléversement « resumable » de Drive.
 	* Encodé en base64, un morceau fait environ 5,6 Mo, sous les limites d'Apps Script.
 	*/
 	var TAILLE_MORCEAU = 4 * MO;
+	var GENRES = [
+		"photo",
+		"modele3d",
+		"visite",
+		"dossier"
+	];
+	/**
+	* Définition d'une rubrique reçue du script : celle qu'il envoie si elle est complète, sinon
+	* celle d'une rubrique connue, sinon celle d'une rubrique générique ; undefined si l'identifiant
+	* ne convient pas.
+	*/
+	function definitionRecue(c) {
+		const connue = definitionCategorie(c.id);
+		if (!connue) return void 0;
+		if (!(typeof c.nom === "string" && c.nom.trim() !== "" && typeof c.genre === "string" && GENRES.indexOf(c.genre) >= 0 && Array.isArray(c.extensions) && c.extensions.every((x) => typeof x === "string") && typeof c.tailleMax === "number" && c.tailleMax > 0)) return connue;
+		return {
+			id: c.id,
+			nom: c.nom,
+			description: typeof c.description === "string" ? c.description : connue.description,
+			dossier: typeof c.dossier === "string" && c.dossier ? c.dossier : connue.dossier,
+			genre: c.genre,
+			extensions: c.extensions.map((x) => x.toLowerCase()),
+			tailleMax: c.tailleMax
+		};
+	}
+	/** Rubrique connue (créée par le script) ; undefined pour une rubrique générique. */
 	function categorie(id) {
 		return CATEGORIES_MEDIAS.find((c) => c.id === id);
+	}
+	/** Rubrique connue, ou à défaut rubrique générique du dossier de ce nom. */
+	function definitionCategorie(id) {
+		return categorie(id) ?? categorieGenerique(id);
 	}
 	function extension(nom) {
 		const i = nom.lastIndexOf(".");
@@ -1910,12 +2095,14 @@ var Noyau = (function(exports) {
 		oga: "audio/ogg",
 		opus: "audio/ogg",
 		wav: "audio/wav",
-		amr: "audio/amr"
+		amr: "audio/amr",
+		pdf: "application/pdf"
 	};
 	function mimePour(nom, mimeNavigateur = "") {
 		const ext = extension(nom);
 		if (ext === "glb") return "model/gltf-binary";
 		if (ext === "dessin") return "application/json";
+		if (ext === EXTENSION_PDF) return "application/pdf";
 		const m = mimeNavigateur.split(";")[0].trim().toLowerCase();
 		if (/^(image|video|audio)\/[a-z0-9.+-]+$/.test(m)) return m;
 		return MIMES[ext] ?? "application/octet-stream";
@@ -1925,6 +2112,7 @@ var Noyau = (function(exports) {
 		const ext = extension(m.nom);
 		if (ext === "dessin") return "dessin";
 		if (ext === "glb" || m.mime === "model/gltf-binary") return "modele3d";
+		if (ext === EXTENSION_PDF || m.mime === "application/pdf") return "pdf";
 		if (m.mime.startsWith("image/")) return "photo";
 		if (m.mime.startsWith("video/")) return "video";
 		if (m.mime.startsWith("audio/")) return "audio";
@@ -1965,9 +2153,14 @@ var Noyau = (function(exports) {
 	function nomPropre(nom) {
 		return [...nom.split(/[\\/]/).pop() ?? ""].map((c) => c.charCodeAt(0) < 32 || "<>:\"|?*".includes(c) ? "_" : c).join("").replace(/\s+/g, " ").trim().slice(-150) || "fichier";
 	}
-	/** Contrôle un fichier avant téléversement (fait par l'application, refait par le script). */
-	function validerFichier(categorieId, nom, taille, mime = "") {
-		const c = categorie(categorieId);
+	/**
+	* Contrôle un fichier avant téléversement (fait par l'application, refait par le script).
+	* `definition` : celle de la rubrique telle que listée (réponse du script, dossiers de Drive) ;
+	* à défaut, celle d'une rubrique connue ou générique de cet identifiant. Le script vérifie
+	* en plus que le dossier d'une rubrique générique existe.
+	*/
+	function validerFichier(categorieId, nom, taille, mime = "", definition) {
+		const c = definition && definition.id === categorieId ? definition : definitionCategorie(categorieId);
 		if (!c) return {
 			ok: false,
 			erreur: "categorie_inconnue"
@@ -2025,7 +2218,7 @@ var Noyau = (function(exports) {
 			perso: []
 		};
 	}
-	function nombre(v) {
+	function nombre$1(v) {
 		return typeof v === "number" && Number.isFinite(v) ? v : 0;
 	}
 	/** Remet en forme des notes reçues (fichier, appareil) ; ignore tout ce qui est mal formé. */
@@ -2040,7 +2233,7 @@ var Noyau = (function(exports) {
 				fait: x.fait === true,
 				note: typeof x.note === "string" ? x.note.slice(0, 5e3) : ""
 			};
-			if (nombre(x.modifieLe)) rep.modifieLe = nombre(x.modifieLe);
+			if (nombre$1(x.modifieLe)) rep.modifieLe = nombre$1(x.modifieLe);
 			e.reponses[id] = rep;
 		}
 		if (Array.isArray(b.perso)) for (const q of b.perso) {
@@ -2051,7 +2244,7 @@ var Noyau = (function(exports) {
 				id: x.id,
 				question: x.question.slice(0, 1e3)
 			};
-			if (nombre(x.modifieLe)) qn.modifieLe = nombre(x.modifieLe);
+			if (nombre$1(x.modifieLe)) qn.modifieLe = nombre$1(x.modifieLe);
 			if (x.supprime === true) qn.supprime = true;
 			e.perso.push(qn);
 		}
@@ -2069,8 +2262,8 @@ var Noyau = (function(exports) {
 				reponses[id] = rb;
 				continue;
 			}
-			const da = nombre(ra.modifieLe);
-			const db = nombre(rb.modifieLe);
+			const da = nombre$1(ra.modifieLe);
+			const db = nombre$1(rb.modifieLe);
 			if (db > da) reponses[id] = rb;
 			else if (db === da) {
 				const poids = (r) => (r.fait ? 1 : 0) + r.note.length;
@@ -2082,19 +2275,320 @@ var Noyau = (function(exports) {
 			const autre = perso.get(q.id);
 			if (!autre) perso.set(q.id, q);
 			else {
-				const da = nombre(autre.modifieLe);
-				const dq = nombre(q.modifieLe);
+				const da = nombre$1(autre.modifieLe);
+				const dq = nombre$1(q.modifieLe);
 				if (dq > da || dq === da && q.supprime && !autre.supprime) perso.set(q.id, q);
 			}
 		}
 		return {
 			reponses,
-			perso: [...perso.values()].sort((x, y) => nombre(x.modifieLe) - nombre(y.modifieLe))
+			perso: [...perso.values()].sort((x, y) => nombre$1(x.modifieLe) - nombre$1(y.modifieLe))
 		};
 	}
 	/** Deux états identiques (pour éviter des écritures inutiles). */
 	function memesNotes(a, b) {
 		return JSON.stringify(fusionnerNotes(a, notesVides())) === JSON.stringify(fusionnerNotes(b, notesVides()));
+	}
+	// src/noyau/ajoutTravaux.ts
+	/** Dernière ligne de « Détail » couverte par les formules des totaux ('Détail'!$A$2:$A$300). */
+	var LIGNE_MAX_DETAIL = 300;
+	var LONGUEUR_NOM_MAX = 120;
+	var LONGUEUR_TEXTE_MAX = 2e3;
+	var cleTache = (lot, poste) => `${normaliser(lot)}|${normaliser(poste)}`;
+	function tableau(onglets, nom) {
+		const g = trouverOnglet(onglets, SCHEMAS[nom].onglet);
+		return g ? lireTableau(g, SCHEMAS[nom]) : null;
+	}
+	function contexteAjoutTravaux(onglets) {
+		const tSuivi = tableau(onglets, "suiviLots");
+		const tDetail = tableau(onglets, "detail");
+		const lots = [];
+		for (const l of tSuivi?.lignes ?? []) {
+			const nom = enTexte(l.valeurs.lot ?? null);
+			if (nom && genreLot(nom) === "lot" && !lots.some((x) => memeLibelle(x, nom))) lots.push(nom);
+		}
+		const lotsTaches = [...lots];
+		const taches = /* @__PURE__ */ new Set();
+		for (const l of tDetail?.lignes ?? []) {
+			const lot = enTexte(l.valeurs.lot ?? null);
+			const poste = enTexte(l.valeurs.poste ?? null);
+			if (!lot) continue;
+			if (!lotsTaches.some((x) => memeLibelle(x, lot))) lotsTaches.push(lot);
+			if (poste) taches.add(cleTache(lot, poste));
+		}
+		const grilleTaux = trouverOnglet(onglets, "Taux") ?? [];
+		const iMetier = grilleTaux.findIndex((l) => memeLibelle(l[0] ?? null, "Métier"));
+		const metiers = [];
+		if (iMetier >= 0) for (const l of grilleTaux.slice(iMetier + 1)) {
+			const t = enTexte(l[0] ?? null);
+			if (!t) break;
+			metiers.push(t);
+		}
+		return {
+			lots,
+			lotsTaches,
+			metiers,
+			taches
+		};
+	}
+	/** Numéro proposé pour un nouveau poste : plus grand numéro en tête de nom + 1, sur deux chiffres. */
+	function prochainNumeroLot(lots) {
+		let max = -1;
+		for (const l of lots) {
+			const m = /^\s*(\d{1,3})\b/.exec(l);
+			if (m) max = Math.max(max, Number(m[1]));
+		}
+		return String(max + 1).padStart(2, "0");
+	}
+	var texte = (v, max = LONGUEUR_TEXTE_MAX) => typeof v === "string" ? v.trim().slice(0, max) : "";
+	/** Nombre positif facultatif ; undefined si la valeur est invalide. */
+	function nombre(v, max) {
+		if (v === null || v === void 0 || typeof v === "string" && v.trim() === "") return null;
+		const n = enNombre(v);
+		if (n === null || n < 0 || n >= max) return void 0;
+		return Math.round(n * 1e3) / 1e3;
+	}
+	/** Vérifie et normalise une demande d'ajout. */
+	function validerAjoutTravaux(brut, c) {
+		const d = brut ?? {};
+		if (!estMaison(d.maison)) return {
+			ok: false,
+			erreur: "maison_invalide"
+		};
+		const maison = d.maison;
+		if (d.sorte === "lot") {
+			const nom = texte(d.nom, LONGUEUR_NOM_MAX).replace(/\s+/g, " ");
+			if (!nom || /^\d+$/.test(nom)) return {
+				ok: false,
+				erreur: "libelle_manquant"
+			};
+			if (genreLot(nom) !== "lot") return {
+				ok: false,
+				erreur: "nom_reserve"
+			};
+			if (c.lotsTaches.some((x) => memeLibelle(x, nom))) return {
+				ok: false,
+				erreur: "lot_existant"
+			};
+			const enveloppe = nombre(d.enveloppe, 1e8);
+			if (enveloppe === void 0) return {
+				ok: false,
+				erreur: "montant_invalide"
+			};
+			return {
+				ok: true,
+				demande: {
+					sorte: "lot",
+					maison,
+					nom,
+					enveloppe
+				}
+			};
+		}
+		if (d.sorte !== "poste") return {
+			ok: false,
+			erreur: "type_invalide"
+		};
+		const lot = c.lotsTaches.find((x) => memeLibelle(x, d.lot));
+		if (!lot) return {
+			ok: false,
+			erreur: "lot_inconnu"
+		};
+		const poste = texte(d.poste, 300).replace(/\s+/g, " ");
+		if (!poste) return {
+			ok: false,
+			erreur: "libelle_manquant"
+		};
+		if (c.taches.has(cleTache(lot, poste))) return {
+			ok: false,
+			erreur: "poste_existant"
+		};
+		const quantite = nombre(d.quantite, 1e7);
+		const heuresParUnite = nombre(d.heuresParUnite, 1e5);
+		if (quantite === void 0 || heuresParUnite === void 0) return {
+			ok: false,
+			erreur: "nombre_invalide"
+		};
+		const puFourniture = nombre(d.puFourniture, 1e8);
+		const devis = nombre(d.devis, 1e9);
+		if (puFourniture === void 0 || devis === void 0) return {
+			ok: false,
+			erreur: "montant_invalide"
+		};
+		let tva = null;
+		if (!(d.tva === null || d.tva === void 0 || d.tva === "")) {
+			tva = enTva(d.tva);
+			if (tva === null) return {
+				ok: false,
+				erreur: "tva_invalide"
+			};
+		}
+		let metier = texte(d.metier, 100);
+		if (metier && c.metiers.length > 0) {
+			const connu = c.metiers.find((x) => memeLibelle(x, metier));
+			if (!connu) return {
+				ok: false,
+				erreur: "metier_inconnu"
+			};
+			metier = connu;
+		}
+		const statut = enStatutTravaux(d.statut ?? "À chiffrer");
+		if (!statut) return {
+			ok: false,
+			erreur: "statut_invalide"
+		};
+		let datePrevue = null;
+		if (typeof d.datePrevue === "string" && d.datePrevue.trim()) {
+			datePrevue = enDate(d.datePrevue);
+			if (!datePrevue) return {
+				ok: false,
+				erreur: "date_invalide"
+			};
+		}
+		return {
+			ok: true,
+			demande: {
+				sorte: "poste",
+				maison,
+				lot,
+				poste,
+				quantite,
+				unite: texte(d.unite, 40),
+				puFourniture,
+				heuresParUnite,
+				metier,
+				tva,
+				hypothese: texte(d.hypothese),
+				statut,
+				entreprise: texte(d.entreprise, 200),
+				devis,
+				datePrevue,
+				notes: texte(d.notes)
+			}
+		};
+	}
+	/** Ligne (base 1) du dernier poste ordinaire de « Suivi », ou null. */
+	function dernierLotSuivi(t) {
+		const lots = t.lignes.filter((l) => {
+			const nom = enTexte(l.valeurs.lot ?? null);
+			return nom !== null && genreLot(nom) === "lot";
+		});
+		return lots.length ? lots[lots.length - 1].ligne : null;
+	}
+	/**
+	* Tableau des postes de l'onglet « Synthèse » du classeur des travaux : en-têtes « Lot | Total TTC… »,
+	* puis un poste par ligne jusqu'à la première ligne sans nom. Renvoie la ligne (base 1) du dernier
+	* poste et la colonne (base 0) des noms, ou null.
+	*/
+	function dernierLotSynthese(grille) {
+		for (let i = 0; i < grille.length; i++) {
+			const l = grille[i] ?? [];
+			const k = l.findIndex((c) => memeLibelle(c, "Lot"));
+			if (k < 0 || !l.some((c) => memeLibelle(c, "Total TTC"))) continue;
+			let derniere = null;
+			for (let j = i + 1; j < grille.length; j++) {
+				const nom = enTexte(grille[j]?.[k] ?? null);
+				if (!nom || genreLot(nom) !== "lot") break;
+				derniere = j + 1;
+			}
+			return derniere === null ? null : {
+				ligne: derniere,
+				colonne: k
+			};
+		}
+		return null;
+	}
+	/** Ligne (base 1) de « Détail » après laquelle insérer une tâche, ou une erreur. */
+	function positionTache(t, lot) {
+		const lignes = t.lignes.filter((l) => enTexte(l.valeurs.poste ?? null) || enTexte(l.valeurs.lot ?? null));
+		const duLot = lignes.filter((l) => memeLibelle(l.valeurs.lot, lot));
+		const repere = duLot[duLot.length - 1] ?? lignes[lignes.length - 1];
+		if (!repere) return { erreur: "tableau_vide" };
+		if (repere.ligne >= 300) return { erreur: "tableau_plein" };
+		return { apres: repere.ligne };
+	}
+	/** Valeurs d'une nouvelle tâche, par clé de colonne de « Détail ». */
+	function valeursTache(d) {
+		const vide = (s) => s ? s : null;
+		return {
+			lot: d.lot,
+			poste: d.poste,
+			quantite: d.quantite,
+			unite: vide(d.unite),
+			puFourniture: d.puFourniture,
+			heuresParUnite: d.heuresParUnite,
+			metier: vide(d.metier),
+			tva: d.tva,
+			hypothese: vide(d.hypothese),
+			statut: d.statut,
+			entreprise: vide(d.entreprise),
+			devis: d.devis,
+			datePrevue: d.datePrevue,
+			notes: vide(d.notes)
+		};
+	}
+	function insererLigne(grille, t, position, valeurs) {
+		const largeur = Math.max(t.enTetes.length, ...Object.values(t.colonnes).map((k) => k + 1));
+		const ligne = Array.from({ length: largeur }, () => null);
+		for (const [cle, v] of Object.entries(valeurs)) {
+			const k = t.colonnes[cle];
+			if (k !== void 0) ligne[k] = v;
+		}
+		const copie = grille.map((l) => [...l]);
+		copie.splice(position - 1, 0, ligne);
+		return copie;
+	}
+	/**
+	* Applique un ajout à une réponse « lire » (affichage immédiat, démonstration) : seuls « Suivi » et
+	* « Détail » sont mis à jour, les montants calculés par le classeur arriveront à la relecture.
+	* Renvoie null si l'ajout est impossible.
+	*/
+	function appliquerAjoutTravaux(reponse, d) {
+		const source = ongletsDe(reponse, "travaux", d.maison);
+		if (!source) return null;
+		const onglets = { ...source };
+		const nomOnglet = (nom) => Object.keys(onglets).find((k) => memeLibelle(k, nom));
+		const kSuivi = nomOnglet(SCHEMAS.suiviLots.onglet);
+		const tSuivi = kSuivi ? lireTableau(onglets[kSuivi] ?? [], SCHEMAS.suiviLots) : null;
+		if (d.sorte === "lot") {
+			if (!kSuivi || !tSuivi) return null;
+			const apres = dernierLotSuivi(tSuivi) ?? tSuivi.ligneEnTetes;
+			onglets[kSuivi] = insererLigne(onglets[kSuivi] ?? [], tSuivi, apres + 1, {
+				lot: d.nom,
+				enveloppe: d.enveloppe ?? 0,
+				chiffrage: 0,
+				ecartChiffrage: -(d.enveloppe ?? 0),
+				devis: 0,
+				facture: 0,
+				paye: 0,
+				postes: 0,
+				postesTermines: 0
+			});
+		} else {
+			const kDetail = nomOnglet(SCHEMAS.detail.onglet);
+			const tDetail = kDetail ? lireTableau(onglets[kDetail] ?? [], SCHEMAS.detail) : null;
+			if (!kDetail || !tDetail) return null;
+			const lignes = tDetail.lignes;
+			const duLot = lignes.filter((l) => memeLibelle(l.valeurs.lot, d.lot));
+			const apres = (duLot[duLot.length - 1] ?? lignes[lignes.length - 1])?.ligne ?? tDetail.ligneEnTetes;
+			onglets[kDetail] = insererLigne(onglets[kDetail] ?? [], tDetail, apres + 1, valeursTache(d));
+			const lSuivi = tSuivi?.lignes.find((l) => memeLibelle(l.valeurs.lot, d.lot));
+			const kPostes = tSuivi?.colonnes.postes;
+			if (kSuivi && lSuivi && kPostes !== void 0) {
+				const grille = (onglets[kSuivi] ?? []).map((l) => [...l]);
+				const rangee = grille[lSuivi.ligne - 1] ?? [];
+				rangee[kPostes] = (enNombre(rangee[kPostes] ?? null) ?? 0) + 1;
+				grille[lSuivi.ligne - 1] = rangee;
+				onglets[kSuivi] = grille;
+			}
+		}
+		return d.maison === "vente" ? {
+			...reponse,
+			travauxVente: onglets
+		} : {
+			...reponse,
+			travaux: onglets
+		};
 	}
 	exports.CATEGORIES_MEDIAS = CATEGORIES_MEDIAS;
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
@@ -2104,6 +2598,8 @@ var Noyau = (function(exports) {
 	exports.DOSSIER_NOTES = DOSSIER_NOTES;
 	exports.EXTENSION_DESSIN = EXTENSION_DESSIN;
 	exports.LIBELLES_REVENUS = LIBELLES_REVENUS;
+	exports.LIGNE_MAX_DETAIL = LIGNE_MAX_DETAIL;
+	exports.MAISONS = MAISONS;
 	exports.ONGLETS_IGNORES = ONGLETS_IGNORES;
 	exports.ONGLETS_REFERENCE = ONGLETS_REFERENCE;
 	exports.ONGLET_CHARGES = ONGLET_CHARGES;
@@ -2115,6 +2611,7 @@ var Noyau = (function(exports) {
 	exports.STATUTS = STATUTS;
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
 	exports.TABLEAU_AJOUT = TABLEAU_AJOUT;
+	exports.TAILLE_MAX_GENERIQUE = TAILLE_MAX_GENERIQUE;
 	exports.TAILLE_MAX_NOTES = TAILLE_MAX_NOTES;
 	exports.TAILLE_MORCEAU = TAILLE_MORCEAU;
 	exports.TITRE_DATES_CLES = TITRE_DATES_CLES;
@@ -2122,25 +2619,34 @@ var Noyau = (function(exports) {
 	exports.ajouterJours = ajouterJours;
 	exports.analyserSynthese = analyserSynthese;
 	exports.appliquerAjout = appliquerAjout;
+	exports.appliquerAjoutTravaux = appliquerAjoutTravaux;
 	exports.appliquerEcritures = appliquerEcritures;
 	exports.appliquerEntree = appliquerEntree;
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
 	exports.categorie = categorie;
+	exports.categorieGenerique = categorieGenerique;
 	exports.cleNotesValide = cleNotesValide;
 	exports.colonneLibelles = colonneLibelles;
 	exports.commencePar = commencePar;
 	exports.comparerEcheances = comparerEcheances;
 	exports.construireModele = construireModele;
+	exports.construireTravaux = construireTravaux;
 	exports.contexteAjout = contexteAjout;
+	exports.contexteAjoutTravaux = contexteAjoutTravaux;
 	exports.dateDemande = dateDemande;
+	exports.definitionCategorie = definitionCategorie;
+	exports.definitionRecue = definitionRecue;
 	exports.depuisDemarche = depuisDemarche;
 	exports.depuisJalon = depuisJalon;
 	exports.depuisJour = depuisJour;
 	exports.depuisSaisie = depuisSaisie;
 	exports.depuisVigilance = depuisVigilance;
 	exports.dernierJourOuvre = dernierJourOuvre;
+	exports.dernierLotSuivi = dernierLotSuivi;
+	exports.dernierLotSynthese = dernierLotSynthese;
+	exports.dossierValide = dossierValide;
 	exports.ecartJours = ecartJours;
 	exports.echeancesCritiques = echeancesCritiques;
 	exports.echeancesOuvertes = echeancesOuvertes;
@@ -2153,7 +2659,9 @@ var Noyau = (function(exports) {
 	exports.enStatut = enStatut;
 	exports.enStatutTravaux = enStatutTravaux;
 	exports.enTexte = enTexte;
+	exports.enTva = enTva;
 	exports.entreesModifiables = entreesModifiables;
+	exports.estMaison = estMaison;
 	exports.estOuvert = estOuvert;
 	exports.estOuvre = estOuvre;
 	exports.estPanorama = estPanorama;
@@ -2165,15 +2673,19 @@ var Noyau = (function(exports) {
 	exports.formuleRepere = formuleRepere;
 	exports.fusionnerNotes = fusionnerNotes;
 	exports.genreEntree = genreEntree;
+	exports.genreLot = genreLot;
 	exports.genreValeur = genreValeur;
 	exports.groupeRappel = groupeRappel;
 	exports.jourDuMedia = jourDuMedia;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
 	exports.lettreColonne = lettreColonne;
+	exports.libelleDossier = libelleDossier;
 	exports.lireBlocLibelleValeur = lireBlocLibelleValeur;
+	exports.lireMetiers = lireMetiers;
 	exports.lireReperes = lireReperes;
 	exports.lireTableau = lireTableau;
+	exports.lireTableauDans = lireTableauDans;
 	exports.lireTableauNomme = lireTableauNomme;
 	exports.memeLibelle = memeLibelle;
 	exports.memesNotes = memesNotes;
@@ -2182,26 +2694,34 @@ var Noyau = (function(exports) {
 	exports.nature = nature;
 	exports.niveauPourEcart = niveauPourEcart;
 	exports.nomAnnotee = nomAnnotee;
+	exports.nomDepuisTitre = nomDepuisTitre;
 	exports.nomDessin = nomDessin;
 	exports.nomFerie = nomFerie;
+	exports.nomMaison = nomMaison;
 	exports.nomPropre = nomPropre;
 	exports.normaliser = normaliser;
 	exports.normaliserNotes = normaliserNotes;
 	exports.notesVides = notesVides;
+	exports.ongletsDe = ongletsDe;
 	exports.paques = paques;
 	exports.positionInsertion = positionInsertion;
 	exports.positionPlanification = positionPlanification;
+	exports.positionTache = positionTache;
 	exports.prochainNumero = prochainNumero;
+	exports.prochainNumeroLot = prochainNumeroLot;
 	exports.prochaineEtape = prochaineEtape;
 	exports.raisonNonOuvre = raisonNonOuvre;
 	exports.rappelsDuJour = rappelsDuJour;
+	exports.rubriquesDepuisDossiers = rubriquesDepuisDossiers;
 	exports.tableReference = tableReference;
 	exports.trouverLigne = trouverLigne;
 	exports.trouverLigneEnTetes = trouverLigneEnTetes;
 	exports.trouverOnglet = trouverOnglet;
 	exports.valeurSelonLibelle = valeurSelonLibelle;
 	exports.valeursAjout = valeursAjout;
+	exports.valeursTache = valeursTache;
 	exports.validerAjout = validerAjout;
+	exports.validerAjoutTravaux = validerAjoutTravaux;
 	exports.validerEcriture = validerEcriture;
 	exports.validerEntree = validerEntree;
 	exports.validerFichier = validerFichier;

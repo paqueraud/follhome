@@ -8,6 +8,7 @@ import type { ReponseLire } from '../noyau/modele.ts';
 import { appliquerEcritures, ecrituresDerivees, type DemandeEcriture } from '../noyau/ecriture.ts';
 import { appliquerAjout, type DemandeAjout } from '../noyau/ajout.ts';
 import { appliquerEntree, type DemandeEntree } from '../noyau/entrees.ts';
+import { appliquerAjoutTravaux, type DemandeAjoutTravaux } from '../noyau/ajoutTravaux.ts';
 import { appelerPost, ErreurScript } from './client.ts';
 import { cleSource, garderDonnees } from './donnees.ts';
 import { estModeDemo, lireReglages } from './reglages.ts';
@@ -24,20 +25,38 @@ export interface EcritureEnAttente {
   ajout?: DemandeAjout;
   /** …ou saisie d'une donnée d'entrée. */
   entree?: DemandeEntree;
+  /** …ou ajout d'un poste ou d'une tâche de travaux. */
+  ajoutTravaux?: DemandeAjoutTravaux;
   creeLe: string;
 }
 
 /** Modification locale du mode démonstration. */
-type ModifDemo = DemandeEcriture | { ajout: DemandeAjout } | { entree: DemandeEntree };
+type ModifDemo =
+  | DemandeEcriture
+  | { ajout: DemandeAjout }
+  | { entree: DemandeEntree }
+  | { ajoutTravaux: DemandeAjoutTravaux };
 
-const libelleDe = (e: EcritureEnAttente) => e.ajout?.libelle ?? e.entree?.libelle ?? e.demande?.libelle ?? '';
+const libelleTravaux = (a: DemandeAjoutTravaux) => (a.sorte === 'lot' ? a.nom : a.poste);
+const libelleDe = (e: EcritureEnAttente) =>
+  e.ajout?.libelle ??
+  e.entree?.libelle ??
+  (e.ajoutTravaux ? libelleTravaux(e.ajoutTravaux) : undefined) ??
+  e.demande?.libelle ??
+  '';
 
 /** Applique une modification en attente à une réponse ; inchangée si elle n'est plus applicable. */
 function appliquer(
   r: ReponseLire,
-  e: { derivees?: DemandeEcriture[]; ajout?: DemandeAjout; entree?: DemandeEntree },
+  e: {
+    derivees?: DemandeEcriture[];
+    ajout?: DemandeAjout;
+    entree?: DemandeEntree;
+    ajoutTravaux?: DemandeAjoutTravaux;
+  },
 ): ReponseLire {
   if (e.ajout) return appliquerAjout(r, e.ajout) ?? r;
+  if (e.ajoutTravaux) return appliquerAjoutTravaux(r, e.ajoutTravaux) ?? r;
   if (e.entree) return appliquerEntree(r, e.entree) ?? r;
   let x = r;
   for (const d of e.derivees ?? []) x = appliquerEcritures(x, [d]) ?? x;
@@ -102,7 +121,13 @@ export function effacerMessage(i: number) {
 export function superposer(reponse: ReponseLire, source: string): ReponseLire {
   const modifs = source.startsWith('demo:')
     ? etat.demo.map((m) =>
-        'ajout' in m ? { ajout: m.ajout } : 'entree' in m ? { entree: m.entree } : { derivees: [m] },
+        'ajout' in m
+          ? { ajout: m.ajout }
+          : 'entree' in m
+            ? { entree: m.entree }
+            : 'ajoutTravaux' in m
+              ? { ajoutTravaux: m.ajoutTravaux }
+              : { derivees: [m] },
       )
     : etat.file.filter((e) => e.source === source);
   // Une modification devenue inapplicable (ligne disparue) est ignorée une à une.
@@ -121,6 +146,18 @@ const MESSAGES_REFUS: Record<string, string> = {
   repere_introuvable: 'Le repère choisi n’existe plus dans le classeur : ajout abandonné.',
   categorie_inconnue: 'La catégorie choisie n’existe plus dans « À faire » : ajout abandonné.',
   position_introuvable: 'Impossible de trouver où insérer la ligne : ajout abandonné.',
+  classeur_non_configure:
+    'Le classeur des travaux de cette maison n’est pas configuré dans le script (propriété ID_TRAVAUX_VENTE).',
+  lot_existant: 'Ce poste existe déjà dans le classeur : ajout abandonné.',
+  lot_inconnu: 'Ce poste n’existe plus dans le classeur : ajout abandonné.',
+  poste_existant: 'Une tâche de ce nom existe déjà dans ce poste : ajout abandonné.',
+  metier_inconnu: 'Ce métier n’est pas dans l’onglet « Taux » du classeur : ajout abandonné.',
+  tableau_plein: 'L’onglet « Détail » est plein (300 lignes couvertes par les totaux) : ajout abandonné.',
+  tableau_vide:
+    'L’onglet « Détail » n’a aucune ligne à recopier : ajoutez la première tâche dans le classeur.',
+  structure_inattendue:
+    'Les onglets « Synthèse » et « Suivi » n’ont pas la structure attendue : ajout abandonné, rien n’a été modifié.',
+  maison_invalide: 'Le script n’est pas à jour : recopiez Code.gs et Noyau.gs puis redéployez.',
 };
 
 let clientActif: QueryClient | null = null;
@@ -142,9 +179,11 @@ export async function viderFile(client: QueryClient | null = clientActif): Promi
           reglages.urlScript,
           e.ajout
             ? { action: 'ajouter', jeton: reglages.jeton, ajout: e.ajout }
-            : e.entree
-              ? { action: 'saisir', jeton: reglages.jeton, entree: e.entree, revenus: reglages.revenus }
-              : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
+            : e.ajoutTravaux
+              ? { action: 'ajouterTravaux', jeton: reglages.jeton, ajout: e.ajoutTravaux }
+              : e.entree
+                ? { action: 'saisir', jeton: reglages.jeton, entree: e.entree, revenus: reglages.revenus }
+                : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
         );
         envoyees++;
         // Reporter la modification dans les données gardées pour éviter un retour en arrière à l'écran.
@@ -218,6 +257,26 @@ export function useAjouter() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       source: cleSource(reglages),
       ajout,
+      creeLe: new Date().toISOString(),
+    };
+    changer({ file: [...etat.file, e] });
+    void viderFile(client);
+  };
+}
+
+/** Renvoie la fonction d'ajout d'un poste ou d'une tâche de travaux. */
+export function useAjouterTravaux() {
+  const client = useQueryClient();
+  return (ajoutTravaux: DemandeAjoutTravaux) => {
+    const reglages = lireReglages();
+    if (estModeDemo(reglages)) {
+      changer({ demo: [...etat.demo, { ajoutTravaux }] });
+      return;
+    }
+    const e: EcritureEnAttente = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      source: cleSource(reglages),
+      ajoutTravaux,
       creeLe: new Date().toISOString(),
     };
     changer({ file: [...etat.file, e] });

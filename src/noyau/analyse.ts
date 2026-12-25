@@ -26,8 +26,9 @@ import type {
   Repere,
   ReponseLire,
   TableReference,
+  TravauxMaison,
 } from './modele.ts';
-import { ONGLET_CHARGES, ONGLETS_REFERENCE, SCHEMAS, type NomTableau } from './schemas.ts';
+import { ONGLET_CHARGES, ONGLETS_REFERENCE, SCHEMAS, type Maison, type NomTableau } from './schemas.ts';
 import { analyserSynthese, CHIFFRES_CLES, type CleChiffre, type LigneSynthese } from './synthese.ts';
 import { lireTableau, type LigneTableau, type TableauLu } from './tableaux.ts';
 
@@ -54,16 +55,27 @@ export function lireTableauNomme(
   nom: NomTableau,
   avertissements: Avertissement[],
 ): TableauLu | null {
+  return lireTableauDans(reponse[SCHEMAS[nom].classeur], nom, avertissements);
+}
+
+/** Comme lireTableauNomme, dans des onglets donnés ; `prefixe` précise l'onglet des avertissements. */
+export function lireTableauDans(
+  onglets: Record<string, Grille>,
+  nom: NomTableau,
+  avertissements: Avertissement[],
+  prefixe = '',
+): TableauLu | null {
   const schema = SCHEMAS[nom];
-  const grille = trouverOnglet(reponse[schema.classeur], schema.onglet);
+  const nomOnglet = prefixe + schema.onglet;
+  const grille = trouverOnglet(onglets, schema.onglet);
   if (!grille) {
-    avertissements.push({ onglet: schema.onglet, message: 'Onglet introuvable.', gravite: 'erreur' });
+    avertissements.push({ onglet: nomOnglet, message: 'Onglet introuvable.', gravite: 'erreur' });
     return null;
   }
   const tableau = lireTableau(grille, schema);
   if (!tableau) {
     avertissements.push({
-      onglet: schema.onglet,
+      onglet: nomOnglet,
       message: `Ligne d’en-têtes introuvable (première colonne « ${schema.premiere} » attendue).`,
       gravite: 'erreur',
     });
@@ -71,7 +83,7 @@ export function lireTableauNomme(
   }
   for (const m of tableau.manquantes) {
     avertissements.push({
-      onglet: schema.onglet,
+      onglet: nomOnglet,
       message: `Colonne « ${m.libelle} » introuvable.`,
       gravite: m.requise ? 'erreur' : 'info',
     });
@@ -195,7 +207,7 @@ function lireEcheancier(t: TableauLu | null): LigneEcheancier[] {
     }));
 }
 
-function genreLot(lot: string): GenreLot {
+export function genreLot(lot: string): GenreLot {
   const n = normaliser(lot);
   if (n.startsWith('total')) return 'total';
   if (n.startsWith('aléas') || n.startsWith('aleas')) return 'aleas';
@@ -251,6 +263,9 @@ function lirePostes(t: TableauLu | null): Poste[] {
       unite: texte(l, 'unite'),
       totalTtc: nombre(l, 'totalTtc'),
       metier: texte(l, 'metier'),
+      puFourniture: nombre(l, 'puFourniture'),
+      heuresParUnite: nombre(l, 'heuresParUnite'),
+      tva: nombre(l, 'tva'),
       hypothese: texte(l, 'hypothese'),
       statut: enStatutTravaux(v(l, 'statut')),
       statutBrut: texteStatut(v(l, 'statut')),
@@ -344,6 +359,52 @@ function lireChiffres(synthese: LigneSynthese[]): Partial<Record<CleChiffre, Chi
   return chiffres;
 }
 
+/** Nom affiché d'une maison : titre de son classeur, sinon un nom générique. */
+export function nomMaison(reponse: Pick<ReponseLire, 'nomsTravaux'>, maison: Maison): string {
+  const nom = reponse.nomsTravaux?.[maison]?.trim();
+  if (nom) return nom;
+  return maison === 'achat' ? 'Maison achetée' : 'Maison vendue';
+}
+
+/** Nom de maison tiré du titre d'un classeur : « X – suivi des travaux » → « X ». */
+export function nomDepuisTitre(titre: string): string {
+  return titre.replace(/\s*[–—-]\s*suivi des travaux.*$/i, '').trim();
+}
+
+/** Première colonne de l'onglet « Taux » (métiers), sous l'en-tête « Métier ». */
+export function lireMetiers(onglets: Record<string, Grille>): string[] {
+  const grille = trouverOnglet(onglets, 'Taux') ?? [];
+  const i = grille.findIndex((l) => memeLibelle(l[0] ?? null, 'Métier'));
+  if (i < 0) return [];
+  const metiers: string[] = [];
+  for (const l of grille.slice(i + 1)) {
+    const t = enTexte(l[0] ?? null);
+    if (!t) break;
+    if (!metiers.includes(t)) metiers.push(t);
+  }
+  return metiers;
+}
+
+/** Travaux d'une maison, à partir des onglets de son classeur. */
+export function construireTravaux(
+  onglets: Record<string, Grille>,
+  maison: Maison,
+  nom: string,
+  avertissements: Avertissement[],
+): TravauxMaison {
+  const prefixe = maison === 'vente' ? `${nom} : ` : '';
+  const grilleSuivi = trouverOnglet(onglets, 'Suivi');
+  return {
+    maison,
+    nom,
+    resume: (grilleSuivi && lireBlocLibelleValeur(grilleSuivi, 'EN RÉSUMÉ')) || [],
+    lots: lireLots(lireTableauDans(onglets, 'suiviLots', avertissements, prefixe)),
+    aChiffrer: grilleSuivi ? lireListe(grilleSuivi, 'À CHIFFRER EN PLUS') : [],
+    postes: lirePostes(lireTableauDans(onglets, 'detail', avertissements, prefixe)),
+    metiers: lireMetiers(onglets),
+  };
+}
+
 export function construireModele(reponse: ReponseLire): Modele {
   const avertissements: Avertissement[] = reponse.avertissements.map((message) => ({
     onglet: '',
@@ -389,7 +450,6 @@ export function construireModele(reponse: ReponseLire): Modele {
     });
   }
 
-  const grilleSuivi = trouverOnglet(reponse.travaux, 'Suivi');
   const references = ONGLETS_REFERENCE.flatMap(({ classeur, onglet }) => {
     const g = trouverOnglet(reponse[classeur], onglet);
     return g ? [tableReference(classeur, onglet, g)] : [];
@@ -409,12 +469,10 @@ export function construireModele(reponse: ReponseLire): Modele {
     astuces: lireAstuces(lire('astuces')),
     idees: lireIdees(lire('divers')),
     echeancier: lireEcheancier(lire('echeancier')),
-    travaux: {
-      resume: (grilleSuivi && lireBlocLibelleValeur(grilleSuivi, 'EN RÉSUMÉ')) || [],
-      lots: lireLots(lire('suiviLots')),
-      aChiffrer: grilleSuivi ? lireListe(grilleSuivi, 'À CHIFFRER EN PLUS') : [],
-      postes: lirePostes(lire('detail')),
-    },
+    travaux: construireTravaux(reponse.travaux, 'achat', nomMaison(reponse, 'achat'), avertissements),
+    travauxVente: reponse.travauxVente
+      ? construireTravaux(reponse.travauxVente, 'vente', nomMaison(reponse, 'vente'), avertissements)
+      : null,
     references,
     charges: grilleCharges ? tableReference('principal', ONGLET_CHARGES, grilleCharges) : null,
     avertissements,

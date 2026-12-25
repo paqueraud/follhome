@@ -7,6 +7,7 @@ import { reinitialiserEcritures } from '../data/ecritures.ts';
 import { enregistrerReglages, REGLAGES_VIDES } from '../data/reglages.ts';
 import { aujourdhuiParis } from '../data/temps.ts';
 import { FichePoste, ListeTravaux } from './Travaux.tsx';
+import { AjoutPosteTravaux, AjoutTacheTravaux } from './AjoutTravaux.tsx';
 
 const LOT = '00 Préparation';
 const POSTE = 'Préparation – poste 1';
@@ -19,6 +20,8 @@ function afficher(chemin: string) {
         <Routes>
           <Route path="/travaux" element={<ListeTravaux />} />
           <Route path="/travaux/poste" element={<FichePoste />} />
+          <Route path="/travaux/ajouter-poste" element={<AjoutPosteTravaux />} />
+          <Route path="/travaux/ajouter-tache" element={<AjoutTacheTravaux />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -35,12 +38,19 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('liste des travaux (démonstration)', () => {
-  it('affiche le budget global, les lots et la liste à chiffrer', async () => {
+  it('affiche les chiffres clés des deux maisons, les postes et la liste à chiffrer', async () => {
     afficher('/travaux');
     await screen.findByRole('heading', { name: 'Travaux' });
-    expect(screen.getByRole('heading', { name: 'Budget global' })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Payé sur les devis retenus' })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Avancement des travaux' })).toBeInTheDocument();
+    for (const nom of ['Maison des Tilleuls', 'Maison des Saules']) {
+      const carte = screen.getByRole('region', { name: `Chiffres clés : ${nom}` });
+      expect(within(carte).getByRole('progressbar', { name: `Avancement : ${nom}` })).toBeInTheDocument();
+      expect(
+        within(carte).getByRole('progressbar', { name: `Payé sur les devis : ${nom}` }),
+      ).toBeInTheDocument();
+      expect(within(carte).getByText('Reste à payer')).toBeInTheDocument();
+    }
+    expect(screen.getByRole('tab', { name: /Maison des Tilleuls/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('heading', { name: 'Postes de Maison des Tilleuls' })).toBeInTheDocument();
     expect(screen.getByText(LOT)).toBeInTheDocument();
     expect(screen.getByText('10 Extérieurs')).toBeInTheDocument();
     // Lignes à part : aléas et options, hors des blocs de lot.
@@ -51,17 +61,44 @@ describe('liste des travaux (démonstration)', () => {
     expect(screen.getAllByText(/Dépassement/).length).toBeGreaterThan(0);
   });
 
+  it('passe à l’onglet de la maison vendue', async () => {
+    afficher('/travaux');
+    fireEvent.click(await screen.findByRole('tab', { name: /Maison des Saules/ }));
+    expect(screen.getByRole('heading', { name: 'Postes de Maison des Saules' })).toBeInTheDocument();
+    expect(screen.getByText('02 Jardin')).toBeInTheDocument();
+    expect(screen.queryByText(LOT)).toBeNull();
+    const lien = screen.getByRole('link', { name: /Jardin – tâche 1/ });
+    expect(lien.getAttribute('href')).toContain('maison=vente');
+  });
+
+  it('sans classeur de la maison vendue, explique comment le brancher', async () => {
+    const reponse = creerReponseDemo(aujourdhuiParis());
+    delete reponse.travauxVente;
+    enregistrerReglages({
+      ...REGLAGES_VIDES,
+      urlScript: 'https://script.google.com/macros/s/' + 'test-identifiant-fictif' + '/exec',
+      jeton: 'j',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(reponse))),
+    );
+    afficher('/travaux');
+    expect((await screen.findAllByText(/ID_TRAVAUX_VENTE/)).length).toBeGreaterThan(0);
+  });
+
   it('filtre par statut et masque les postes terminés', async () => {
     afficher('/travaux');
     await screen.findByRole('heading', { name: 'Travaux' });
     const filtres = screen.getByRole('group', { name: 'Filtrer par statut' });
     fireEvent.click(within(filtres).getByRole('button', { name: 'Terminé' }));
-    const liens = () => screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.includes('poste'));
+    const liens = () =>
+      screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/travaux/poste'));
     expect(liens().length).toBeGreaterThan(0);
     liens().forEach((a) => expect(a).toHaveTextContent('Terminé'));
-    fireEvent.click(screen.getByLabelText('Masquer les postes terminés'));
+    fireEvent.click(screen.getByLabelText('Masquer les tâches terminées'));
     expect(
-      screen.queryAllByRole('link').filter((a) => a.getAttribute('href')?.includes('poste')),
+      screen.queryAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/travaux/poste')),
     ).toHaveLength(0);
   });
 
@@ -71,7 +108,7 @@ describe('liste des travaux (démonstration)', () => {
     fireEvent.click(screen.getByRole('link', { name: new RegExp(POSTE) }));
     expect(await screen.findByRole('heading', { name: POSTE })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Statut' })).toBeInTheDocument();
-    expect(screen.getByText('Hypothèse de démonstration')).toBeInTheDocument();
+    expect(screen.getByLabelText('Hypothèse')).toHaveValue('Hypothèse de démonstration');
   });
 });
 
@@ -108,9 +145,60 @@ describe('fiche d’un poste (démonstration)', () => {
     );
   });
 
+  it('modifie les détails de la tâche', async () => {
+    afficher(FICHE);
+    await screen.findByRole('heading', { name: POSTE });
+    fireEvent.change(screen.getByLabelText('Quantité'), { target: { value: '3,5' } });
+    fireEvent.submit(screen.getByLabelText('Quantité'));
+    fireEvent.change(screen.getByLabelText('TVA'), { target: { value: '0.2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Enregistrer\s?: TVA/ }));
+    await waitFor(() => expect(screen.getByLabelText('Quantité')).toHaveValue('3,5'));
+    expect(screen.getByLabelText('TVA')).toHaveValue('0.2');
+    expect(texte(document.body)).toContain('3,5 forfait');
+  });
+
   it('signale un poste introuvable', async () => {
     afficher('/travaux/poste?lot=Inconnu&poste=Rien');
     expect(await screen.findByRole('alert')).toHaveTextContent('n’existe plus');
+  });
+});
+
+describe('ajout de postes et de tâches (démonstration)', () => {
+  it('ajoute un poste à la maison vendue', async () => {
+    afficher('/travaux?maison=vente');
+    fireEvent.click(await screen.findByRole('link', { name: /Ajouter un poste/ }));
+    const nom = await screen.findByLabelText('Nom du poste');
+    expect(nom).toHaveValue('04 ');
+    // Le numéro seul ne suffit pas.
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Donnez un nom');
+    fireEvent.change(nom, { target: { value: '04 Cave' } });
+    fireEvent.change(screen.getByLabelText(/Enveloppe/), { target: { value: '1 500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    expect(await screen.findByRole('heading', { name: 'Postes de Maison des Saules' })).toBeInTheDocument();
+    expect(screen.getByText('04 Cave')).toBeInTheDocument();
+  });
+
+  it('ajoute une tâche à un poste puis ouvre sa fiche', async () => {
+    afficher('/travaux');
+    await screen.findByRole('heading', { name: 'Travaux' });
+    fireEvent.click(screen.getByRole('link', { name: /Ajouter une tâche au poste 08 Sols/ }));
+    expect(await screen.findByLabelText('Poste')).toHaveValue('08 Sols');
+    fireEvent.change(screen.getByLabelText('Tâche'), { target: { value: 'Ragréage du garage' } });
+    fireEvent.change(screen.getByLabelText('Quantité'), { target: { value: '18' } });
+    fireEvent.change(screen.getByLabelText('Unité'), { target: { value: 'm²' } });
+    fireEvent.change(screen.getByLabelText('Métier'), { target: { value: 'Manœuvre' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    expect(await screen.findByRole('heading', { name: 'Ragréage du garage' })).toBeInTheDocument();
+    expect(texte(document.body)).toContain('18 m²');
+    expect(screen.getByLabelText(/Métier/)).toHaveValue('Manœuvre');
+  });
+
+  it('refuse une tâche en double', async () => {
+    afficher(`/travaux/ajouter-tache?lot=${encodeURIComponent(LOT)}`);
+    fireEvent.change(await screen.findByLabelText('Tâche'), { target: { value: POSTE } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('existe déjà');
   });
 });
 
@@ -145,6 +233,35 @@ describe('fiche d’un poste (script)', () => {
       libelle: POSTE,
       colonne: 'devis',
       valeur: 2500,
+    });
+    expect(posts[0]).not.toHaveProperty('maison');
+  });
+
+  it('envoie l’ajout d’une tâche de la maison vendue', async () => {
+    enregistrerReglages({
+      ...REGLAGES_VIDES,
+      urlScript: 'https://script.google.com/macros/s/' + 'test-identifiant-fictif' + '/exec',
+      jeton: 'j',
+    });
+    const posts: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, o?: RequestInit) => {
+        if (o?.method === 'POST') {
+          posts.push(JSON.parse(String(o.body)) as Record<string, unknown>);
+          return new Response(JSON.stringify({ ok: true, ligne: 5 }));
+        }
+        return new Response(JSON.stringify(creerReponseDemo(aujourdhuiParis())));
+      }),
+    );
+    afficher('/travaux/ajouter-tache?maison=vente&lot=02%20Jardin');
+    fireEvent.change(await screen.findByLabelText('Tâche'), { target: { value: 'Tailler la haie' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ajouter' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      action: 'ajouterTravaux',
+      jeton: 'j',
+      ajout: { sorte: 'poste', maison: 'vente', lot: '02 Jardin', poste: 'Tailler la haie', tva: 0.1 },
     });
   });
 });

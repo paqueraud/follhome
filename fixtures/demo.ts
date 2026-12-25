@@ -800,6 +800,34 @@ interface PosteFictif {
   ecartDate: number | null;
 }
 
+/** Postes fictifs de la maison vendue (classeur des travaux de vente). */
+const LOTS_VENTE = ['01 Rafraîchissement avant visites', '02 Jardin', '03 Petites réparations'];
+
+function postesVente(): PosteFictif[] {
+  const statuts = ['Terminé', 'En cours', 'Devis signé', 'À chiffrer'];
+  return LOTS_VENTE.flatMap((lot, i) =>
+    [0, 1].map((k): PosteFictif => {
+      const statut = statuts[(i + k) % statuts.length] ?? 'À chiffrer';
+      const avance = ['À chiffrer', 'Devis demandé', 'Devis signé', 'En cours', 'Terminé'].indexOf(statut);
+      const total = 400 + ((i * 5 + k * 3) % 6) * 250;
+      return {
+        lot,
+        poste: `${lot.slice(3)} – tâche ${k + 1}`,
+        qte: 1 + k * 2,
+        unite: k === 0 ? 'forfait' : 'm²',
+        total,
+        statut,
+        entreprise:
+          avance >= 2 ? (k === 0 ? 'nous-mêmes' : `Entreprise ${String.fromCharCode(80 + i)}`) : null,
+        devis: avance >= 2 ? total : null,
+        facture: avance >= 3 ? Math.round(total * (avance === 4 ? 1 : 0.5)) : null,
+        paye: avance === 4 ? total : null,
+        ecartDate: avance >= 2 ? 10 + i * 4 : null,
+      };
+    }),
+  );
+}
+
 function postes(): PosteFictif[] {
   const liste: PosteFictif[] = [];
   const statuts = ['À chiffrer', 'Devis demandé', 'Devis signé', 'En cours', 'Terminé'];
@@ -907,10 +935,10 @@ function detail(d: (n: number) => string, liste: PosteFictif[]): Grille {
   ];
 }
 
-function suivi(liste: PosteFictif[]): Grille {
+function suivi(liste: PosteFictif[], lots = LOTS, aleasMontant = 4000, avecOptions = true): Grille {
   const somme = (lot: string, f: (p: PosteFictif) => number | null) =>
     liste.filter((p) => p.lot === lot && p.statut !== 'Abandonné').reduce((s, p) => s + (f(p) ?? 0), 0);
-  const lignes = LOTS.map((lot, i): Cellule[] => {
+  const lignes = lots.map((lot, i): Cellule[] => {
     const chiffrage = somme(lot, (p) => p.total);
     const enveloppe = Math.round((chiffrage * (1 + ((i % 3) - 1) * 0.1)) / 100) * 100;
     const devis = somme(lot, (p) => p.devis);
@@ -932,11 +960,11 @@ function suivi(liste: PosteFictif[]): Grille {
   });
   const col = (k: number) =>
     lignes.reduce((s, l) => s + (typeof l[k] === 'number' ? (l[k] as number) : 0), 0);
-  const aleas: Cellule[] = ['Aléas et imprévus', 4000, 4000, 0, _, _, _, _, _, _, _];
+  const aleas: Cellule[] = ['Aléas et imprévus', aleasMontant, aleasMontant, 0, _, _, _, _, _, _, _];
   const total: Cellule[] = [
     'TOTAL',
-    col(1) + 4000,
-    col(2) + 4000,
+    col(1) + aleasMontant,
+    col(2) + aleasMontant,
     col(3),
     col(4),
     col(4) - col(2),
@@ -974,12 +1002,44 @@ function suivi(liste: PosteFictif[]): Grille {
     ...lignes,
     aleas,
     total,
-    ['Options (hors total)', _, 4200, _, _, _, _, _, 1, 0, 0],
-    [_, _],
-    ['À CHIFFRER EN PLUS', _],
-    ['Clôture côté rue'],
-    ['Abri de jardin'],
+    ...(avecOptions
+      ? [
+          ['Options (hors total)', _, 4200, _, _, _, _, _, 1, 0, 0],
+          [_, _],
+          ['À CHIFFRER EN PLUS', _],
+          ['Clôture côté rue'],
+          ['Abri de jardin'],
+        ]
+      : []),
   ];
+}
+
+/** Classeur des travaux, reconstitué : onglets lus par l'application. */
+function classeurTravaux(d: (n: number) => string, liste: PosteFictif[], lots: string[], vente: boolean) {
+  return {
+    Suivi: vente ? suivi(liste, lots, 500, false) : suivi(liste),
+    Détail: detail(d, liste),
+    Synthèse: [['Synthèse du chiffrage (démonstration)']],
+    Métrés: [
+      ['Pièce', 'Surface (m²)'],
+      ['Séjour', 32],
+      ['Cuisine', 12],
+    ],
+    Peinture: [
+      ['Pièce', 'Surface murs (m²)'],
+      ['Séjour', 68],
+    ],
+    Taux: [
+      ['Métier', 'Taux horaire HT'],
+      ['Artisan', 45],
+      ['Peintre', 40],
+      ['Manœuvre', 30],
+    ],
+    Journal: [
+      ['Date', 'Modification'],
+      [d(-10), 'Création du suivi de démonstration'],
+    ],
+  };
 }
 
 /** Réponse « lire » fictive, datée par rapport à `aujourdhui` (aaaa-mm-jj). */
@@ -1023,28 +1083,9 @@ export function creerReponseDemo(aujourdhui: string, options: { revenus?: boolea
       { onglet: 'Synthèse', ligne: 26, colonne: 2, formule: false, format: '0.000%', choix: null },
       { onglet: 'Jalons', ligne: 5, colonne: 2, formule: true, format: '0', choix: null },
     ],
-    travaux: {
-      Suivi: suivi(listePostes),
-      Détail: detail(d, listePostes),
-      Synthèse: [['Synthèse du chiffrage (démonstration)']],
-      Métrés: [
-        ['Pièce', 'Surface (m²)'],
-        ['Séjour', 32],
-        ['Cuisine', 12],
-      ],
-      Peinture: [
-        ['Pièce', 'Surface murs (m²)'],
-        ['Séjour', 68],
-      ],
-      Taux: [
-        ['Métier', 'Taux horaire HT'],
-        ['Artisan', 45],
-      ],
-      Journal: [
-        ['Date', 'Modification'],
-        [d(-10), 'Création du suivi de démonstration'],
-      ],
-    },
+    travaux: classeurTravaux(d, listePostes, LOTS, false),
+    travauxVente: classeurTravaux(d, postesVente(), LOTS_VENTE, true),
+    nomsTravaux: { achat: 'Maison des Tilleuls', vente: 'Maison des Saules' },
     avertissements: [],
   };
 }

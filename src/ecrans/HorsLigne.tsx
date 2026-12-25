@@ -16,9 +16,9 @@ import {
   type Bilan,
   type Progression,
 } from '../data/horsLigne.ts';
-import { useMedias, viderCacheMedias } from '../data/medias.ts';
+import { rubriquesDe, useMedias, viderCacheMedias } from '../data/medias.ts';
 import { mettreAJour, useEtatApplication } from '../data/miseAJour.ts';
-import { CATEGORIES_MEDIAS, type IdCategorie } from '../noyau/medias.ts';
+import { type IdCategorie } from '../noyau/medias.ts';
 
 const CLE_RUBRIQUES = 'follhome.hors-ligne.rubriques';
 
@@ -44,14 +44,41 @@ function useEnLigne(): boolean {
   );
 }
 
-function rubriquesGardees(): IdCategorie[] {
+/**
+ * Choix gardé : rubriques cochées et rubriques décochées. Une rubrique jamais vue (dossier
+ * ajouté dans Drive depuis) est cochée par défaut. Ancien format : liste des cochées seules.
+ */
+interface ChoixRubriques {
+  cochees: IdCategorie[];
+  decochees: IdCategorie[];
+}
+
+function choixGarde(): ChoixRubriques | null {
   try {
-    const l = JSON.parse(localStorage.getItem(CLE_RUBRIQUES) ?? 'null') as IdCategorie[] | null;
-    if (Array.isArray(l)) return l.filter((x) => CATEGORIES_MEDIAS.some((c) => c.id === x));
+    const l = JSON.parse(localStorage.getItem(CLE_RUBRIQUES) ?? 'null') as unknown;
+    const chaines = (x: unknown) =>
+      Array.isArray(x) ? x.filter((y): y is string => typeof y === 'string') : [];
+    if (Array.isArray(l)) {
+      // Ancien format (quatre rubriques connues) : les connues non cochées étaient décochées.
+      const cochees = chaines(l);
+      return {
+        cochees,
+        decochees: ['visite', 'photos-avant', 'photos-travaux', '3d'].filter((x) => !cochees.includes(x)),
+      };
+    }
+    if (l && typeof l === 'object') {
+      const o = l as Record<string, unknown>;
+      return { cochees: chaines(o.cochees), decochees: chaines(o.decochees) };
+    }
   } catch {
     // valeur abîmée
   }
-  return CATEGORIES_MEDIAS.map((c) => c.id);
+  return null;
+}
+
+/** Rubriques cochées parmi celles de la liste. */
+function rubriquesCochees(ids: readonly IdCategorie[], choix: ChoixRubriques | null): IdCategorie[] {
+  return ids.filter((id) => !choix || !choix.decochees.includes(id));
 }
 
 export default function HorsLigne() {
@@ -62,7 +89,12 @@ export default function HorsLigne() {
   const { file } = useEtatEcritures();
   const { envois } = useEnvois();
   const { data: liste } = useMedias();
-  const [rubriques, setRubriques] = useState<IdCategorie[]>(rubriquesGardees);
+  const toutes = rubriquesDe(liste);
+  const [choix, setChoix] = useState<ChoixRubriques | null>(choixGarde);
+  const rubriques = rubriquesCochees(
+    toutes.map((c) => c.id),
+    choix,
+  );
   const [progression, setProgression] = useState<Progression | null>(null);
   const [bilan, setBilan] = useState<Bilan | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -78,9 +110,13 @@ export default function HorsLigne() {
   useEffect(() => () => arret.current?.abort(), []);
 
   const choisir = (id: IdCategorie, oui: boolean) => {
-    const l = oui ? [...rubriques, id] : rubriques.filter((x) => x !== id);
-    setRubriques(l);
-    localStorage.setItem(CLE_RUBRIQUES, JSON.stringify(l));
+    const avant = choix ?? { cochees: [], decochees: [] };
+    const c: ChoixRubriques = {
+      cochees: [...avant.cochees.filter((x) => x !== id), ...(oui ? [id] : [])],
+      decochees: [...avant.decochees.filter((x) => x !== id), ...(oui ? [] : [id])],
+    };
+    setChoix(c);
+    localStorage.setItem(CLE_RUBRIQUES, JSON.stringify(c));
   };
 
   const lancer = async () => {
@@ -168,7 +204,7 @@ export default function HorsLigne() {
         </p>
         <fieldset className="mt-3 space-y-1" disabled={progression !== null}>
           <legend className="sr-only">Rubriques à garder</legend>
-          {CATEGORIES_MEDIAS.map((c) => {
+          {toutes.map((c) => {
             const e = etat.data?.medias[c.id];
             return (
               <label key={c.id} className="flex min-h-11 items-center gap-3 text-sm">

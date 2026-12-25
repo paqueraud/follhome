@@ -4,7 +4,7 @@
 // les 30 s). Un envoi interrompu reprend où il s'était arrêté tant que la session Drive vit.
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useSyncExternalStore } from 'react';
-import { categorie, type IdCategorie, type Media } from '../noyau/medias.ts';
+import { definitionCategorie, type IdCategorie, type Media } from '../noyau/medias.ts';
 import { ErreurScript } from './client.ts';
 import { garderEnCache, mettreALaCorbeille, messageEnvoi, televerser } from './medias.ts';
 import { estModeDemo, lireReglages } from './reglages.ts';
@@ -283,8 +283,9 @@ export function enAttentePour(envois: EnvoiMedia[], cat: IdCategorie) {
   };
 }
 
+/** Nom affiché d'une rubrique, même inconnue (dossier renommé ou supprimé depuis l'envoi). */
 export function nomRubrique(id: IdCategorie): string {
-  return categorie(id)?.nom ?? id;
+  return definitionCategorie(id)?.nom ?? String(id);
 }
 
 /** Pour les tests. */

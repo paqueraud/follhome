@@ -139,7 +139,7 @@ export async function toutTelecharger(
     progres({ etape, part: fait / total, fait: i, total: medias.length });
     const n = nature(m);
     try {
-      if (n === 'photo' || n === 'video') await urlVignette(m, r).catch(() => undefined);
+      if (n === 'photo' || n === 'video' || n === 'pdf') await urlVignette(m, r).catch(() => undefined);
       await chargerFichier(
         m,
         (p) => progres({ etape, part: (fait + p * m.taille) / total, fait: i, total: medias.length }),

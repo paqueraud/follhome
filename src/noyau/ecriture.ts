@@ -12,7 +12,7 @@ import {
 } from './cellules.ts';
 import { normaliser } from './libelles.ts';
 import type { ReponseLire } from './modele.ts';
-import { SCHEMAS, type NomTableau } from './schemas.ts';
+import { estMaison, SCHEMAS, type Classeur, type Maison, type NomTableau } from './schemas.ts';
 import { lireTableau, trouverLigne } from './tableaux.ts';
 
 export interface DemandeEcriture {
@@ -25,13 +25,27 @@ export interface DemandeEcriture {
   /** Colonne visée (clé du schéma). */
   colonne: string;
   valeur: Cellule;
+  /** Tableaux du classeur des travaux : maison visée (achetée par défaut). */
+  maison?: Maison;
 }
 
 export type ResultatValidation = { ok: true; valeur: Cellule } | { ok: false; erreur: string };
 
 const LONGUEUR_TEXTE_MAX = 2000;
 const COLONNES_DATE = new Set(['faitLe', 'datePrevue']);
-const COLONNES_MONTANT = new Set(['devis', 'facture', 'paye']);
+const COLONNES_MONTANT = new Set(['devis', 'facture', 'paye', 'puFourniture']);
+/** Nombres positifs sans arrondi au centime. */
+const COLONNES_NOMBRE = new Set(['quantite', 'heuresParUnite']);
+
+/** Onglets d'une réponse « lire » pour un classeur et une maison (null si absents). */
+export function ongletsDe(
+  reponse: Pick<ReponseLire, 'principal' | 'travaux' | 'travauxVente'>,
+  classeur: Classeur,
+  maison: Maison = 'achat',
+): Record<string, Grille> | null {
+  if (classeur === 'principal') return reponse.principal;
+  return maison === 'vente' ? (reponse.travauxVente ?? null) : reponse.travaux;
+}
 
 export function estTableauConnu(t: unknown): t is NomTableau {
   return typeof t === 'string' && Object.prototype.hasOwnProperty.call(SCHEMAS, t);
@@ -48,6 +62,8 @@ export function validerEcriture(d: Partial<DemandeEcriture>): ResultatValidation
     return { ok: false, erreur: 'cle_manquante' };
   }
   if (typeof d.libelle !== 'string') return { ok: false, erreur: 'libelle_manquant' };
+  if (d.maison !== undefined && (!estMaison(d.maison) || schema.classeur !== 'travaux'))
+    return { ok: false, erreur: 'maison_invalide' };
   const v = d.valeur ?? null;
   if (d.colonne === 'statut') {
     const s = d.tableau === 'detail' ? enStatutTravaux(v) : enStatut(v);
@@ -64,7 +80,26 @@ export function validerEcriture(d: Partial<DemandeEcriture>): ResultatValidation
       ? { ok: true, valeur: Math.round(n * 100) / 100 }
       : { ok: false, erreur: 'montant_invalide' };
   }
+  if (COLONNES_NOMBRE.has(d.colonne)) {
+    const n = enNombre(v);
+    return n !== null && n >= 0 && n < 1e7
+      ? { ok: true, valeur: Math.round(n * 1000) / 1000 }
+      : { ok: false, erreur: 'nombre_invalide' };
+  }
+  if (d.colonne === 'tva') {
+    const n = enTva(v);
+    return n !== null ? { ok: true, valeur: n } : { ok: false, erreur: 'tva_invalide' };
+  }
   return { ok: true, valeur: String(v).slice(0, LONGUEUR_TEXTE_MAX) };
+}
+
+/** Taux de TVA en fraction : 0,1, « 10 », « 10 % » et « 5,5 % » sont acceptés. */
+export function enTva(v: Cellule): number | null {
+  const texte = typeof v === 'string' ? v.replace('%', '').trim() : v;
+  const n = enNombre(texte);
+  if (n === null || n < 0) return null;
+  const fraction = n > 1 ? n / 100 : n;
+  return fraction <= 0.3 ? Math.round(fraction * 10000) / 10000 : null;
 }
 
 /**
@@ -93,10 +128,12 @@ export function appliquerEcritures(reponse: ReponseLire, ecritures: DemandeEcrit
     ...reponse,
     principal: { ...reponse.principal },
     travaux: { ...reponse.travaux },
+    ...(reponse.travauxVente ? { travauxVente: { ...reponse.travauxVente } } : {}),
   };
   for (const e of ecritures) {
     const schema = SCHEMAS[e.tableau];
-    const onglets = suivante[schema.classeur];
+    const onglets = ongletsDe(suivante, schema.classeur, e.maison);
+    if (!onglets) return null;
     const nomOnglet = Object.keys(onglets).find((k) => normaliser(k) === normaliser(schema.onglet));
     if (nomOnglet === undefined) return null;
     const grille = copierGrille(onglets[nomOnglet] ?? []);

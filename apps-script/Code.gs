@@ -5,13 +5,15 @@
  * accès « Tout le monde ») :
  *   GET  ?action=lire&jeton=…[&revenus=1]   → grilles des onglets utiles, filtrées
  *   GET  ?action=diagnostic&jeton=…          → onglets trouvés, en-têtes repérés, colonnes manquantes
- *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur} → écrit un champ autorisé
+ *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur[, maison]} → écrit un champ autorisé
+ *   POST {action:"ajouterTravaux", jeton, ajout} → ajoute un poste ou une tâche (version 1.8.0,
+ *        règles dans src/noyau/ajoutTravaux.ts)
  *   Photos et maquettes 3D (version 1.4.0, contrat dans src/noyau/medias.ts) :
  *   GET  ?action=medias | vignette&id=… | morceau&id=…&debut=…&fin=…
  *   POST {action:"televerserDebut" | "televerserMorceau" | "corbeille", …}
  *
  * Tout ce qui est privé est dans les propriétés du script (Paramètres du projet →
- * Propriétés du script), jamais dans ce fichier : JETON, ID_PRINCIPAL, ID_TRAVAUX,
+ * Propriétés du script), jamais dans ce fichier : JETON, ID_PRINCIPAL, ID_TRAVAUX, ID_TRAVAUX_VENTE,
  * DESTINATAIRES, URL_APPLICATION, BLOQUER_REVENUS, AGENDA_ID. Les identifiants des
  * dossiers de médias (DOSSIER_MEDIAS_…) y sont mémorisés automatiquement.
  *
@@ -19,7 +21,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.7.0';
+var VERSION_SCRIPT = '1.8.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -51,6 +53,7 @@ function doPost(e) {
     verifierJeton_(corps.jeton);
     if (corps.action === 'ecrire') return ecrire_(corps);
     if (corps.action === 'ajouter') return ajouter_(corps);
+    if (corps.action === 'ajouterTravaux') return ajouterTravaux_(corps);
     if (corps.action === 'saisir') return saisir_(corps);
     if (corps.action === 'televerserDebut') return televerserDebut_(corps);
     if (corps.action === 'televerserMorceau') return televerserMorceau_(corps);
@@ -114,10 +117,15 @@ function classeurPrincipal_() {
   return actif;
 }
 
-function classeurTravaux_() {
-  var id = propriete_('ID_TRAVAUX');
+/** Classeur des travaux d'une maison : achetée (ID_TRAVAUX, par défaut) ou vendue (ID_TRAVAUX_VENTE). */
+function classeurTravaux_(maison) {
+  var id = propriete_(maison === 'vente' ? 'ID_TRAVAUX_VENTE' : 'ID_TRAVAUX');
   if (!id) return null;
   return SpreadsheetApp.openById(id);
+}
+
+function classeurTravauxVente_() {
+  return classeurTravaux_('vente');
 }
 
 /**
@@ -270,8 +278,22 @@ function lire_(revenusDemandes) {
 
   var travaux = {};
   var classeurTravaux = classeurTravaux_();
-  if (classeurTravaux) travaux = lireClasseur_(classeurTravaux, false);
-  else avertissements.push('Classeur des travaux non configuré (propriété ID_TRAVAUX).');
+  var nomsTravaux = {};
+  if (classeurTravaux) {
+    travaux = lireClasseur_(classeurTravaux, false);
+    nomsTravaux.achat = Noyau.nomDepuisTitre(classeurTravaux.getName());
+  } else avertissements.push('Classeur des travaux non configuré (propriété ID_TRAVAUX).');
+  // Maison vendue : facultative, sans avertissement si elle n'est pas configurée.
+  var travauxVente = null;
+  try {
+    var classeurVente = classeurTravauxVente_();
+    if (classeurVente) {
+      travauxVente = lireClasseur_(classeurVente, false);
+      nomsTravaux.vente = Noyau.nomDepuisTitre(classeurVente.getName());
+    }
+  } catch (x) {
+    avertissements.push('Classeur des travaux de la maison vendue illisible (propriété ID_TRAVAUX_VENTE).');
+  }
 
   var reponse = {
     ok: true,
@@ -280,9 +302,11 @@ function lire_(revenusDemandes) {
     version: VERSION_SCRIPT,
     principal: principal,
     travaux: travaux,
+    nomsTravaux: nomsTravaux,
     avertissements: avertissements,
     saisies: metaSaisies_(classeurPrincipal_(), principal),
   };
+  if (travauxVente) reponse.travauxVente = travauxVente;
   ecrireCache_(cle, reponse);
   return reponse;
 }
@@ -319,12 +343,13 @@ function ecrire_(corps) {
     colonne: corps.colonne,
     valeur: corps.valeur === undefined ? null : corps.valeur,
   };
+  if (corps.maison !== undefined) demande.maison = corps.maison;
   var validation = Noyau.validerEcriture(demande);
   if (!validation.ok) throw erreur_(validation.erreur);
   demande.valeur = validation.valeur;
 
   var schema = Noyau.SCHEMAS[demande.tableau];
-  var classeur = schema.classeur === 'travaux' ? classeurTravaux_() : classeurPrincipal_();
+  var classeur = schema.classeur === 'travaux' ? classeurTravaux_(demande.maison) : classeurPrincipal_();
   if (!classeur) throw erreur_('classeur_non_configure');
 
   var verrou = LockService.getScriptLock();
@@ -520,6 +545,89 @@ function ajouter_(corps) {
 }
 
 // ---------------------------------------------------------------------------
+// Ajout d'un poste ou d'une tâche dans le classeur des travaux d'une maison
+// ---------------------------------------------------------------------------
+// Tâche : une ligne est insérée dans « Détail » après la dernière tâche du poste, par copie de la
+// ligne voisine (formules de chiffrage gardées), puis remplie.
+// Poste : dans « Synthèse » puis « Suivi », une ligne est insérée AVANT le dernier poste (les plages
+// des totaux, qui finissent sur le dernier poste, s'agrandissent ainsi d'elles-mêmes), copiée depuis
+// ce dernier poste ; la ligne du bas devient le nouveau poste. Les formules de « Suivi » qui
+// renvoient à « Synthèse » suivent l'insertion. Aucune formule existante n'est modifiée.
+
+/**
+ * Insère une ligne avant `derniere` (dernier poste), y recopie ce poste, puis écrit dans la ligne du
+ * bas les valeurs `valeurs` ({ colonne base 0: valeur }) hors cellules à formule.
+ */
+function insererAvantDernier_(feuille, derniere, valeurs) {
+  var largeur = feuille.getLastColumn();
+  feuille.insertRowBefore(derniere);
+  feuille.getRange(derniere + 1, 1, 1, largeur).copyTo(feuille.getRange(derniere, 1, 1, largeur));
+  Object.keys(valeurs).forEach(function (k) {
+    var cellule = feuille.getRange(derniere + 1, Number(k) + 1);
+    if (!cellule.getFormula()) cellule.setValue(valeurs[k] === null ? '' : valeurs[k]);
+  });
+  return derniere + 1;
+}
+
+function ajouterTravaux_(corps) {
+  var maison = corps.ajout && corps.ajout.maison;
+  if (!Noyau.estMaison(maison)) throw erreur_('maison_invalide');
+  var classeur = classeurTravaux_(maison);
+  if (!classeur) throw erreur_('classeur_non_configure');
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var fuseau = classeur.getSpreadsheetTimeZone();
+    var onglets = lireClasseur_(classeur, false);
+    var validation = Noyau.validerAjoutTravaux(corps.ajout, Noyau.contexteAjoutTravaux(onglets));
+    if (!validation.ok) throw erreur_(validation.erreur);
+    var d = validation.demande;
+
+    if (d.sorte === 'poste') {
+      var feuilleDetail = trouverFeuille_(classeur, Noyau.SCHEMAS.detail.onglet);
+      if (!feuilleDetail) throw erreur_('onglet_introuvable');
+      var tDetail = Noyau.lireTableau(grilleConvertie_(feuilleDetail, fuseau), Noyau.SCHEMAS.detail);
+      if (!tDetail) throw erreur_('entetes_introuvables');
+      var pos = Noyau.positionTache(tDetail, d.lot);
+      if (pos.erreur) throw erreur_(pos.erreur);
+      var ligne = insererLigne_(feuilleDetail, tDetail, { apres: pos.apres }, Noyau.valeursTache(d), null);
+      SpreadsheetApp.flush();
+      viderCache_();
+      return { ok: true, onglet: feuilleDetail.getName(), ligne: ligne };
+    }
+
+    // Poste : tout est vérifié avant la moindre insertion.
+    var feuilleSynthese = trouverFeuille_(classeur, 'Synthèse');
+    var feuilleSuivi = trouverFeuille_(classeur, Noyau.SCHEMAS.suiviLots.onglet);
+    if (!feuilleSynthese || !feuilleSuivi) throw erreur_('onglet_introuvable');
+    var grilleSynthese = grilleConvertie_(feuilleSynthese, fuseau);
+    var posSynthese = Noyau.dernierLotSynthese(grilleSynthese);
+    var tSuivi = Noyau.lireTableau(grilleConvertie_(feuilleSuivi, fuseau), Noyau.SCHEMAS.suiviLots);
+    var derniereSuivi = tSuivi ? Noyau.dernierLotSuivi(tSuivi) : null;
+    if (!posSynthese || !derniereSuivi) throw erreur_('structure_inattendue');
+    // Le dernier poste doit être le même dans les deux onglets (Suivi le lit dans Synthèse).
+    var nomSynthese = grilleSynthese[posSynthese.ligne - 1][posSynthese.colonne];
+    var ligneSuivi = tSuivi.lignes.filter(function (l) {
+      return l.ligne === derniereSuivi;
+    })[0];
+    if (!Noyau.memeLibelle(nomSynthese, ligneSuivi.valeurs.lot)) throw erreur_('structure_inattendue');
+
+    var valeursSynthese = {};
+    valeursSynthese[posSynthese.colonne] = d.nom;
+    var nouvelleSynthese = insererAvantDernier_(feuilleSynthese, posSynthese.ligne, valeursSynthese);
+    var valeursSuivi = {};
+    valeursSuivi[tSuivi.colonnes.lot] = d.nom; // ignoré si la cellule renvoie à « Synthèse »
+    if (tSuivi.colonnes.enveloppe !== undefined) valeursSuivi[tSuivi.colonnes.enveloppe] = d.enveloppe;
+    var nouvelleSuivi = insererAvantDernier_(feuilleSuivi, derniereSuivi, valeursSuivi);
+    SpreadsheetApp.flush();
+    viderCache_();
+    return { ok: true, ligneSynthese: nouvelleSynthese, ligneSuivi: nouvelleSuivi };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Données d'entrée (bloc 1 de « Synthèse », hypothèses de calendrier de « Jalons »)
 // ---------------------------------------------------------------------------
 
@@ -629,9 +737,12 @@ function saisir_(corps) {
 // Photos et maquettes 3D (Google Drive)
 // ---------------------------------------------------------------------------
 // Rangement : <dossier parent du classeur principal>/follhome/medias/<catégorie>
-// (voir src/noyau/medias.ts). Les identifiants des trois dossiers sont mémorisés dans
-// les propriétés du script (DOSSIER_MEDIAS_PHOTOS_AVANT, DOSSIER_MEDIAS_PHOTOS_TRAVAUX,
-// DOSSIER_MEDIAS_3D). Les fichiers ne sont jamais partagés par lien : le script les lit
+// (voir src/noyau/medias.ts). Les identifiants du dossier follhome/medias et des quatre
+// rubriques connues sont mémorisés dans les propriétés du script (DOSSIER_MEDIAS,
+// DOSSIER_MEDIAS_VISITE, DOSSIER_MEDIAS_PHOTOS_AVANT, DOSSIER_MEDIAS_PHOTOS_TRAVAUX,
+// DOSSIER_MEDIAS_3D). Tout autre sous-dossier de follhome/medias, créé à la main dans Drive,
+// est une rubrique générique (photos, vidéos et PDF) : il est retrouvé à chaque lecture,
+// sans rien mémoriser. Les fichiers ne sont jamais partagés par lien : le script les lit
 // par l'API REST de Drive v3 avec le jeton OAuth du propriétaire. Ce jeton OAuth et les
 // adresses de session de téléversement ne sortent jamais du script.
 
@@ -645,6 +756,9 @@ var TAILLE_MAX_VALEUR_CACHE = 95000; // une valeur de cache est limitée à 100 
 var MULTIPLE_TELEVERSEMENT = 256 * 1024; // Drive exige des morceaux multiples de 256 Kio (sauf le dernier)
 var MOTIF_ID_DRIVE = /^[A-Za-z0-9_-]{10,200}$/;
 var MOTIF_TELEVERSEMENT = /^[A-Za-z0-9-]{16,64}$/;
+var MIME_DOSSIER = 'application/vnd.google-apps.folder';
+/** Propriété du dossier follhome/medias (aucune rubrique ne donne cette clé : cleDossier_ ajoute un suffixe). */
+var CLE_RACINE_MEDIAS = 'DOSSIER_MEDIAS';
 
 /** Clé de propriété du dossier d'une catégorie : « 3d » → DOSSIER_MEDIAS_3D. */
 function cleDossier_(categorieId) {
@@ -699,12 +813,13 @@ function dossiersExistants_() {
 }
 
 /**
- * Identifiants des trois dossiers de médias, vérifiés, créés ou retrouvés au besoin.
+ * Identifiants des dossiers des quatre rubriques connues, vérifiés, créés ou retrouvés au
+ * besoin, ainsi que celui de follhome/medias (propriété CLE_RACINE_MEDIAS).
  * La création se fait sous verrou, pour que deux appels simultanés ne créent pas de doublons.
  */
 function dossiersMedias_() {
   var ids = {};
-  var manquant = false;
+  var manquant = !ouvrirDossier_(propriete_(CLE_RACINE_MEDIAS));
   var existants = dossiersExistants_();
   Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
     if (existants[c.id]) ids[c.id] = existants[c.id].getId();
@@ -716,17 +831,18 @@ function dossiersMedias_() {
   if (!verrou.tryLock(10000)) throw erreur_('occupe');
   try {
     var props = PropertiesService.getScriptProperties();
-    var medias = null;
+    // Relu sous verrou : une autre exécution a pu créer les dossiers entre-temps.
+    var medias = ouvrirDossier_(propriete_(CLE_RACINE_MEDIAS));
+    if (!medias) {
+      medias = sousDossier_(
+        sousDossier_(dossierClasseurs_(), Noyau.DOSSIER_APPLICATION),
+        Noyau.DOSSIER_MEDIAS,
+      );
+      props.setProperty(CLE_RACINE_MEDIAS, medias.getId());
+    }
     Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
-      // Relu sous verrou : une autre exécution a pu créer le dossier entre-temps.
       var d = ouvrirDossier_(propriete_(cleDossier_(c.id)));
       if (!d) {
-        if (!medias) {
-          medias = sousDossier_(
-            sousDossier_(dossierClasseurs_(), Noyau.DOSSIER_APPLICATION),
-            Noyau.DOSSIER_MEDIAS,
-          );
-        }
         d = sousDossier_(medias, c.dossier);
         props.setProperty(cleDossier_(c.id), d.getId());
       }
@@ -741,12 +857,64 @@ function dossiersMedias_() {
 /** Identifiants mémorisés, sans ouvrir les dossiers (appels fréquents : vignettes, morceaux). */
 function idsDossiersMemorises_() {
   var ids = {};
-  var complet = true;
+  var complet = !!propriete_(CLE_RACINE_MEDIAS);
   Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
     ids[c.id] = propriete_(cleDossier_(c.id));
     if (!ids[c.id]) complet = false;
   });
   return complet ? ids : dossiersMedias_();
+}
+
+/**
+ * Rubriques et dossiers : les quatre rubriques connues (créées au besoin), puis chaque autre
+ * sous-dossier de follhome/medias, par ordre alphabétique. Un dossier qui porte le nom d'une
+ * rubrique connue sans être le dossier mémorisé (doublon) est ignoré.
+ * Renvoie [{ categorie: <définition>, dossierId }].
+ */
+function rubriquesMedias_() {
+  var ids = dossiersMedias_();
+  var memorises = {};
+  Object.keys(ids).forEach(function (k) {
+    memorises[ids[k]] = true;
+  });
+  var dossiers = listerDossier_(propriete_(CLE_RACINE_MEDIAS)).filter(function (f) {
+    return f.mimeType === MIME_DOSSIER && !memorises[f.id];
+  });
+  var idParNom = {};
+  dossiers.forEach(function (f) {
+    if (!Object.prototype.hasOwnProperty.call(idParNom, f.name)) idParNom[f.name] = f.id;
+  });
+  return Noyau.rubriquesDepuisDossiers(
+    dossiers.map(function (f) {
+      return f.name;
+    }),
+  ).map(function (c) {
+    return { categorie: c, dossierId: Noyau.categorie(c.id) ? ids[c.id] : idParNom[c.id] };
+  });
+}
+
+/**
+ * Rubrique générique d'un fichier : celle de son dossier parent, si ce parent est un
+ * sous-dossier (hors corbeille) de follhome/medias qui n'est pas une rubrique connue.
+ */
+function rubriqueGeneriqueDe_(parents) {
+  var racine = propriete_(CLE_RACINE_MEDIAS);
+  if (!racine) return null;
+  for (var i = 0; i < parents.length; i++) {
+    var p = parents[i];
+    if (typeof p !== 'string' || !MOTIF_ID_DRIVE.test(p)) continue;
+    var r = drive_(
+      'get',
+      API_DRIVE + 'files/' + p + '?fields=' + encodeURIComponent('id,name,mimeType,parents,trashed'),
+    );
+    if (r.getResponseCode() !== 200) continue;
+    var d = JSON.parse(r.getContentText());
+    if (d.mimeType !== MIME_DOSSIER || d.trashed || (d.parents || []).indexOf(racine) < 0) continue;
+    if (Noyau.categorie(d.name)) continue; // doublon d'une rubrique connue
+    var c = Noyau.categorieGenerique(d.name);
+    if (c) return c;
+  }
+  return null;
 }
 
 /** Appel à Drive avec le jeton OAuth du propriétaire. Une erreur réseau ne laisse rien fuiter de l'adresse. */
@@ -840,16 +1008,23 @@ function versMedia_(f) {
   return m;
 }
 
+/** Liste des rubriques : définition (nom, genre, extensions, taille maximale, dossier) et fichiers. */
 function medias_() {
-  var ids = dossiersMedias_();
   return {
     ok: true,
-    categories: Noyau.CATEGORIES_MEDIAS.map(function (c) {
+    categories: rubriquesMedias_().map(function (r) {
+      var c = r.categorie;
       return {
         id: c.id,
-        fichiers: listerDossier_(ids[c.id])
+        nom: c.nom,
+        description: c.description,
+        dossier: c.dossier,
+        genre: c.genre,
+        extensions: c.extensions,
+        tailleMax: c.tailleMax,
+        fichiers: listerDossier_(r.dossierId)
           .filter(function (f) {
-            return estAccepte_(c, f.name);
+            return f.mimeType !== MIME_DOSSIER && estAccepte_(c, f.name);
           })
           .map(versMedia_),
       };
@@ -871,10 +1046,13 @@ function fichierAutorise_(id, champsEnPlus) {
   var f = JSON.parse(r.getContentText());
   if (f.trashed) throw erreur_('fichier_introuvable');
   var parents = f.parents || [];
-  var categorie = Noyau.CATEGORIES_MEDIAS.filter(function (c) {
-    return parents.indexOf(ids[c.id]) >= 0;
-  })[0];
-  if (!categorie || !estAccepte_(categorie, f.name)) throw erreur_('fichier_interdit');
+  var categorie =
+    Noyau.CATEGORIES_MEDIAS.filter(function (c) {
+      return parents.indexOf(ids[c.id]) >= 0;
+    })[0] || rubriqueGeneriqueDe_(parents);
+  if (f.mimeType === MIME_DOSSIER || !categorie || !estAccepte_(categorie, f.name)) {
+    throw erreur_('fichier_interdit');
+  }
   return f;
 }
 
@@ -937,6 +1115,8 @@ function cleTeleversement_(t) {
 
 /** Ouvre une session de téléversement « resumable » ; l'adresse de session reste dans le cache du script. */
 function televerserDebut_(corps) {
+  // Contrôle d'abord, sans appel à Drive ; la définition d'une rubrique (connue ou générique)
+  // ne dépend que de son nom.
   var v = Noyau.validerFichier(
     corps.categorie,
     corps.nom,
@@ -944,14 +1124,18 @@ function televerserDebut_(corps) {
     typeof corps.mime === 'string' ? corps.mime : '',
   );
   if (!v.ok) throw erreur_(v.erreur);
-  var ids = dossiersMedias_();
+  var rubrique = rubriquesMedias_().filter(function (x) {
+    return x.categorie.id === corps.categorie;
+  })[0];
+  // Rubrique générique dont le dossier n'existe pas (ou plus) dans follhome/medias.
+  if (!rubrique || !rubrique.dossierId) throw erreur_('categorie_inconnue');
   var r = drive_(
     'post',
     API_TELEVERSEMENT +
       '?uploadType=resumable&fields=' +
       encodeURIComponent('id,name,mimeType,size,modifiedTime'),
     {
-      corps: JSON.stringify({ name: v.nom, parents: [ids[corps.categorie]], mimeType: v.mime }),
+      corps: JSON.stringify({ name: v.nom, parents: [rubrique.dossierId], mimeType: v.mime }),
       entetes: { 'X-Upload-Content-Type': v.mime, 'X-Upload-Content-Length': String(corps.taille) },
       erreur: 'televersement_echoue',
     },
@@ -1081,16 +1265,38 @@ function notes_(corps) {
 
 function diagnosticMedias_() {
   var r = { dossiers: {}, fichiers: {} };
+  var compter = function (c, dossierId) {
+    return listerDossier_(dossierId).filter(function (f) {
+      return f.mimeType !== MIME_DOSSIER && estAccepte_(c, f.name);
+    }).length;
+  };
   try {
     var existants = dossiersExistants_();
+    var memorises = {};
     Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
       r.dossiers[c.id] = !!existants[c.id];
-      r.fichiers[c.id] = existants[c.id]
-        ? listerDossier_(existants[c.id].getId()).filter(function (f) {
-            return estAccepte_(c, f.name);
-          }).length
-        : 0;
+      r.fichiers[c.id] = existants[c.id] ? compter(c, existants[c.id].getId()) : 0;
+      if (existants[c.id]) memorises[existants[c.id].getId()] = true;
     });
+    // Rubriques génériques (sous-dossiers créés à la main), sans rien créer.
+    var racine = ouvrirDossier_(propriete_(CLE_RACINE_MEDIAS));
+    if (racine) {
+      var sous = listerDossier_(racine.getId()).filter(function (f) {
+        return f.mimeType === MIME_DOSSIER && !memorises[f.id];
+      });
+      Noyau.rubriquesDepuisDossiers(
+        sous.map(function (f) {
+          return f.name;
+        }),
+      ).forEach(function (c) {
+        if (Noyau.categorie(c.id)) return;
+        var d = sous.filter(function (f) {
+          return f.name === c.id;
+        })[0];
+        r.dossiers[c.id] = true;
+        r.fichiers[c.id] = compter(c, d.id);
+      });
+    }
   } catch (x) {
     r.erreur = x && x.code ? x.code : String((x && x.message) || x).slice(0, 200);
   }
@@ -1110,6 +1316,7 @@ function diagnostic_() {
       JETON: propriete_('JETON').length >= 24,
       ID_PRINCIPAL: !!propriete_('ID_PRINCIPAL'),
       ID_TRAVAUX: !!propriete_('ID_TRAVAUX'),
+      ID_TRAVAUX_VENTE: !!propriete_('ID_TRAVAUX_VENTE'),
       DESTINATAIRES: !!propriete_('DESTINATAIRES'),
       URL_APPLICATION: !!propriete_('URL_APPLICATION'),
       BLOQUER_REVENUS: propriete_('BLOQUER_REVENUS').toLowerCase() === 'true',
@@ -1125,6 +1332,7 @@ function diagnostic_() {
   [
     ['principal', classeurPrincipal_],
     ['travaux', classeurTravaux_],
+    ['travauxVente', classeurTravauxVente_],
   ].forEach(function (c) {
     var classeur;
     try {
@@ -1244,10 +1452,10 @@ function testerLecture() {
  * les nouvelles autorisations (Drive, appels externes). Seuls les noms sont journalisés.
  */
 function initialiserMedias() {
-  var ids = dossiersMedias_();
-  Noyau.CATEGORIES_MEDIAS.forEach(function (c) {
-    var n = listerDossier_(ids[c.id]).filter(function (f) {
-      return estAccepte_(c, f.name);
+  rubriquesMedias_().forEach(function (r) {
+    var c = r.categorie;
+    var n = listerDossier_(r.dossierId).filter(function (f) {
+      return f.mimeType !== MIME_DOSSIER && estAccepte_(c, f.name);
     }).length;
     Logger.log(
       'Dossier prêt : ' +

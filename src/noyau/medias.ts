@@ -6,6 +6,10 @@
 //                                          /photos-avant
 //                                          /photos-travaux
 //                                          /3d
+//                                          /<tout autre sous-dossier créé à la main>
+// Les quatre rubriques ci-dessus sont créées par le script. Tout autre sous-dossier de
+// follhome/medias devient une rubrique « générique » (photos, vidéos et PDF), nommée d'après
+// le dossier : il suffit de créer « photos-plans » dans Drive pour avoir la rubrique « Plans ».
 // « visite » reçoit photos, vidéos, mémos vocaux et panoramas pris sur place.
 // Un dessin fait sur une photo est enregistré comme une nouvelle image (« … – annotée.jpg »)
 // accompagnée de son dessin modifiable (« … – annotée.dessin », JSON), dans la même rubrique.
@@ -13,7 +17,7 @@
 // du propriétaire et les renvoie à l'application, protégés par le jeton.
 //
 // Actions du script (toutes avec `jeton`) :
-//   GET  action=medias                               → ReponseMedias
+//   GET  action=medias                               → ReponseMedias (définition et fichiers de chaque rubrique)
 //   GET  action=vignette&id=…                        → ReponseDonnees (image JPEG/PNG réduite)
 //   GET  action=morceau&id=…&debut=…&fin=…           → ReponseMorceau (fin exclue, ≤ TAILLE_MORCEAU)
 //   POST {action:'televerserDebut', categorie, nom, mime, taille}      → { ok, televersement }
@@ -21,11 +25,15 @@
 //   POST {action:'corbeille', id}                                      → { ok }
 // Le script refuse tout identifiant de fichier qui n'est pas dans un des dossiers ci-dessus.
 
-export type IdCategorie = 'visite' | 'photos-avant' | 'photos-travaux' | '3d';
-/** Genre d'une rubrique : photos seules, maquettes, ou tous les médias d'une visite. */
-export type GenreMedia = 'photo' | 'modele3d' | 'visite';
+/** Identifiant d'une rubrique : celui d'une rubrique connue, ou le nom du dossier Drive. */
+export type IdCategorie = string;
+/**
+ * Genre d'une rubrique : photos seules, maquettes, tous les médias d'une visite, ou dossier
+ * générique (photos, vidéos et PDF).
+ */
+export type GenreMedia = 'photo' | 'modele3d' | 'visite' | 'dossier';
 /** Nature d'un fichier. */
-export type NatureFichier = 'photo' | 'video' | 'audio' | 'modele3d' | 'dessin' | 'autre';
+export type NatureFichier = 'photo' | 'video' | 'audio' | 'modele3d' | 'dessin' | 'pdf' | 'autre';
 
 export interface CategorieMedia {
   id: IdCategorie;
@@ -48,6 +56,7 @@ const MO = 1024 * 1024;
 const EXTENSIONS_PHOTO = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 const EXTENSIONS_VIDEO = ['mp4', 'mov', 'm4v', 'webm', '3gp'];
 const EXTENSIONS_AUDIO = ['m4a', 'mp3', 'aac', 'ogg', 'oga', 'opus', 'wav', 'amr'];
+const EXTENSION_PDF = 'pdf';
 /** Dessin modifiable qui accompagne une image annotée. */
 export const EXTENSION_DESSIN = 'dessin';
 
@@ -90,6 +99,69 @@ export const CATEGORIES_MEDIAS: CategorieMedia[] = [
   },
 ];
 
+/** Taille maximale d'un fichier dans une rubrique générique. */
+export const TAILLE_MAX_GENERIQUE = 200 * MO;
+const LONGUEUR_MAX_DOSSIER = 100;
+
+/**
+ * Nom de sous-dossier utilisable comme rubrique : ni vide, ni caché (commençant par un point),
+ * sans caractère de contrôle ni barre oblique, de 100 caractères au plus.
+ */
+export function dossierValide(nom: unknown): nom is string {
+  if (typeof nom !== 'string') return false;
+  const n = nom.trim();
+  if (!n || nom.length > LONGUEUR_MAX_DOSSIER || n.charAt(0) === '.' || n === '__proto__') return false;
+  for (let i = 0; i < nom.length; i++) {
+    const c = nom.charCodeAt(i);
+    if (c < 32 || c === 127) return false;
+  }
+  return n.indexOf('/') < 0 && n.indexOf('\\') < 0;
+}
+
+/**
+ * Nom affiché d'une rubrique tiré du nom de son dossier : préfixe « photos- » retiré, tirets
+ * et soulignés changés en espaces, majuscule initiale. « photos-plans » → « Plans »,
+ * « mes_croquis » → « Mes croquis ».
+ */
+export function libelleDossier(dossier: string): string {
+  const sans = /^photos[-_ ]./i.test(dossier) ? dossier.slice(7) : dossier;
+  const n = sans.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim() || dossier.trim();
+  return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
+/** Rubrique « générique » d'un sous-dossier créé à la main ; undefined si le nom ne convient pas. */
+export function categorieGenerique(dossier: unknown): CategorieMedia | undefined {
+  if (!dossierValide(dossier)) return undefined;
+  return {
+    id: dossier,
+    nom: libelleDossier(dossier),
+    description: `Photos, vidéos et PDF du dossier « ${dossier} » de Google Drive.`,
+    dossier,
+    genre: 'dossier',
+    extensions: [...EXTENSIONS_PHOTO, ...EXTENSIONS_VIDEO, EXTENSION_PDF, EXTENSION_DESSIN],
+    tailleMax: TAILLE_MAX_GENERIQUE,
+  };
+}
+
+/**
+ * Rubriques à partir des noms des sous-dossiers de follhome/medias : les rubriques connues
+ * d'abord, dans leur ordre, puis les autres par ordre alphabétique (noms non valides et
+ * doublons écartés).
+ */
+export function rubriquesDepuisDossiers(noms: readonly unknown[]): CategorieMedia[] {
+  const vus: string[] = [];
+  const generiques: CategorieMedia[] = [];
+  for (const nom of noms) {
+    if (typeof nom !== 'string' || categorie(nom) || vus.indexOf(nom) >= 0) continue;
+    const c = categorieGenerique(nom);
+    if (!c) continue;
+    vus.push(nom);
+    generiques.push(c);
+  }
+  generiques.sort((a, b) => a.nom.localeCompare(b.nom, 'fr') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return CATEGORIES_MEDIAS.concat(generiques);
+}
+
 /**
  * Taille d'un morceau échangé avec le script (téléversement et téléchargement) :
  * 4 Mio, multiple de 256 Kio comme l'exige le téléversement « resumable » de Drive.
@@ -112,7 +184,11 @@ export interface Media {
   duree?: number;
 }
 
-export interface CategorieAvecFichiers {
+/**
+ * Rubrique renvoyée par le script : sa définition et ses fichiers. Un script antérieur (1.7.0)
+ * ne renvoie que `id` et `fichiers` : l'application reprend alors la définition connue.
+ */
+export interface CategorieAvecFichiers extends Partial<Omit<CategorieMedia, 'id'>> {
   id: IdCategorie;
   fichiers: Media[];
 }
@@ -120,6 +196,37 @@ export interface CategorieAvecFichiers {
 export interface ReponseMedias {
   ok: true;
   categories: CategorieAvecFichiers[];
+}
+
+const GENRES: readonly string[] = ['photo', 'modele3d', 'visite', 'dossier'];
+
+/**
+ * Définition d'une rubrique reçue du script : celle qu'il envoie si elle est complète, sinon
+ * celle d'une rubrique connue, sinon celle d'une rubrique générique ; undefined si l'identifiant
+ * ne convient pas.
+ */
+export function definitionRecue(c: CategorieAvecFichiers): CategorieMedia | undefined {
+  const connue = definitionCategorie(c.id);
+  if (!connue) return undefined;
+  const complete =
+    typeof c.nom === 'string' &&
+    c.nom.trim() !== '' &&
+    typeof c.genre === 'string' &&
+    GENRES.indexOf(c.genre) >= 0 &&
+    Array.isArray(c.extensions) &&
+    c.extensions.every((x) => typeof x === 'string') &&
+    typeof c.tailleMax === 'number' &&
+    c.tailleMax > 0;
+  if (!complete) return connue;
+  return {
+    id: c.id,
+    nom: c.nom!,
+    description: typeof c.description === 'string' ? c.description : connue.description,
+    dossier: typeof c.dossier === 'string' && c.dossier ? c.dossier : connue.dossier,
+    genre: c.genre!,
+    extensions: c.extensions!.map((x) => x.toLowerCase()),
+    tailleMax: c.tailleMax!,
+  };
 }
 
 export interface ReponseDonnees {
@@ -137,8 +244,14 @@ export interface ReponseMorceau {
   taille: number;
 }
 
+/** Rubrique connue (créée par le script) ; undefined pour une rubrique générique. */
 export function categorie(id: unknown): CategorieMedia | undefined {
   return CATEGORIES_MEDIAS.find((c) => c.id === id);
+}
+
+/** Rubrique connue, ou à défaut rubrique générique du dossier de ce nom. */
+export function definitionCategorie(id: unknown): CategorieMedia | undefined {
+  return categorie(id) ?? categorieGenerique(id);
 }
 
 export function extension(nom: string): string {
@@ -167,12 +280,14 @@ const MIMES: Record<string, string> = {
   opus: 'audio/ogg',
   wav: 'audio/wav',
   amr: 'audio/amr',
+  pdf: 'application/pdf',
 };
 
 export function mimePour(nom: string, mimeNavigateur = ''): string {
   const ext = extension(nom);
   if (ext === 'glb') return 'model/gltf-binary';
   if (ext === EXTENSION_DESSIN) return 'application/json';
+  if (ext === EXTENSION_PDF) return 'application/pdf';
   const m = mimeNavigateur.split(';')[0]!.trim().toLowerCase();
   // Le type du navigateur prime s'il est de la même famille (un .webm peut être un son).
   if (/^(image|video|audio)\/[a-z0-9.+-]+$/.test(m)) return m;
@@ -184,6 +299,7 @@ export function nature(m: { nom: string; mime: string }): NatureFichier {
   const ext = extension(m.nom);
   if (ext === EXTENSION_DESSIN) return 'dessin';
   if (ext === 'glb' || m.mime === 'model/gltf-binary') return 'modele3d';
+  if (ext === EXTENSION_PDF || m.mime === 'application/pdf') return 'pdf';
   if (m.mime.startsWith('image/')) return 'photo';
   if (m.mime.startsWith('video/')) return 'video';
   if (m.mime.startsWith('audio/')) return 'audio';
@@ -240,14 +356,20 @@ export function nomPropre(nom: string): string {
 
 export type ResultatFichier = { ok: true; nom: string; mime: string } | { ok: false; erreur: string };
 
-/** Contrôle un fichier avant téléversement (fait par l'application, refait par le script). */
+/**
+ * Contrôle un fichier avant téléversement (fait par l'application, refait par le script).
+ * `definition` : celle de la rubrique telle que listée (réponse du script, dossiers de Drive) ;
+ * à défaut, celle d'une rubrique connue ou générique de cet identifiant. Le script vérifie
+ * en plus que le dossier d'une rubrique générique existe.
+ */
 export function validerFichier(
   categorieId: unknown,
   nom: unknown,
   taille: unknown,
   mime = '',
+  definition?: CategorieMedia,
 ): ResultatFichier {
-  const c = categorie(categorieId);
+  const c = definition && definition.id === categorieId ? definition : definitionCategorie(categorieId);
   if (!c) return { ok: false, erreur: 'categorie_inconnue' };
   if (typeof nom !== 'string' || !nom.trim()) return { ok: false, erreur: 'nom_manquant' };
   const propre = nomPropre(nom);

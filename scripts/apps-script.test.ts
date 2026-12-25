@@ -32,7 +32,7 @@ type Formules = Record<string, Set<string>>;
 /** Formats de nombre simulés : « onglet!ligne:colonne » → format. */
 const formats: Record<string, string> = { 'Synthèse!24:2': '0.00%', 'Synthèse!26:2': '0.000%' };
 
-function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) {
+function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}, titre = 'Classeur') {
   const valeurs: Record<string, unknown[][]> = Object.fromEntries(
     Object.entries(onglets).map(([nom, g]) => [nom, versValeursSheets(g)]),
   );
@@ -106,7 +106,13 @@ function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}) 
       },
     }),
   }));
-  return { getSpreadsheetTimeZone: () => 'Europe/Paris', getSheets: () => feuilles, valeurs, formules: f };
+  return {
+    getName: () => titre,
+    getSpreadsheetTimeZone: () => 'Europe/Paris',
+    getSheets: () => feuilles,
+    valeurs,
+    formules: f,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -392,7 +398,27 @@ function charger(proprietes: Record<string, string>, formulesEnPlus: Record<stri
   }
   const classeurs: Record<string, ReturnType<typeof fauxClasseur>> = {
     'id-principal': fauxClasseur({ ...demo.principal, Frise: [['ignorée']] }, formules),
-    'id-travaux': fauxClasseur(demo.travaux),
+    'id-travaux': fauxClasseur(demo.travaux, {}, 'Maison des Tilleuls – suivi des travaux'),
+    'id-travaux-vente': fauxClasseur(
+      {
+        ...demo.travauxVente!,
+        // « Synthèse » réaliste : tableau des postes (le jeu de démonstration n'en a qu'un titre).
+        Synthèse: [
+          ['Sous-total TTC', 3000],
+          [],
+          ['Lot', 'Total TTC', 'Fournitures HT'],
+          ['01 Rafraîchissement avant visites', 1000, 400],
+          ['02 Jardin', 1000, 400],
+          ['03 Petites réparations', 1000, 400],
+        ],
+      },
+      // Formules : total de chaque tâche (colonne E de « Détail »), totaux des postes de « Synthèse ».
+      {
+        Détail: new Set(Array.from({ length: 7 }, (_, i) => `${2 + i}:5`)),
+        Synthèse: new Set(['4:2', '5:2', '6:2']),
+      },
+      'Maison des Saules – suivi des travaux',
+    ),
   };
   let verrouille = false;
   const props = { ...proprietes };
@@ -903,16 +929,26 @@ describe('script Apps Script', () => {
 
     it('crée les dossiers au premier appel, sous le dossier du classeur, puis les réutilise', () => {
       const r = medias();
-      expect(r).toEqual({
-        ok: true,
-        categories: [
-          { id: 'visite', fichiers: [] },
-          { id: 'photos-avant', fichiers: [] },
-          { id: 'photos-travaux', fichiers: [] },
-          { id: '3d', fichiers: [] },
-        ],
+      expect(r.ok).toBe(true);
+      expect(r.categories.map((c: { id: string }) => c.id)).toEqual([
+        'visite',
+        'photos-avant',
+        'photos-travaux',
+        '3d',
+      ]);
+      // Chaque rubrique arrive avec sa définition complète.
+      expect(r.categories[3]).toEqual({
+        id: '3d',
+        nom: 'Maquettes 3D',
+        description: 'Modèles 3D de la maison au format GLB.',
+        dossier: '3d',
+        genre: 'modele3d',
+        extensions: ['glb'],
+        tailleMax: 300 * MIO,
+        fichiers: [],
       });
       expect(s.drive.creations()).toBe(6); // follhome, medias, quatre rubriques
+      expect(s.drive.elements.get(s.props.DOSSIER_MEDIAS!)!.name).toBe('medias');
       const follhome = [...s.drive.elements.values()].find((e) => e.name === 'follhome')!;
       expect(follhome.parents).toEqual([s.drive.dossierClasseurs]);
       const avant = s.drive.elements.get(s.props.DOSSIER_MEDIAS_PHOTOS_AVANT!)!;
@@ -992,6 +1028,162 @@ describe('script Apps Script', () => {
       expect(debut({ categorie: 'photos-avant', nom: 'Salon – annotée.dessin', taille: 10 }).ok).toBe(true);
       const appel = s.drive.appels.at(-1)!;
       expect(appel.options.headers!['X-Upload-Content-Type']).toBe('application/json');
+    });
+
+    describe('sous-dossiers créés à la main', () => {
+      const creerDossier = (name: string, parent = s.props.DOSSIER_MEDIAS!) =>
+        s.drive.ajouter({ name, parents: [parent], dossier: true, mimeType: DOSSIER });
+
+      it('liste chaque sous-dossier comme une rubrique, avec sa définition, après les rubriques connues', () => {
+        medias();
+        const plans = creerDossier('photos-plans');
+        creerDossier('photos-projections');
+        creerDossier('mes_croquis');
+        creerDossier('.cache'); // dossier caché : ignoré
+        creerDossier('visite'); // doublon d'une rubrique connue : ignoré
+        s.drive.ajouter({
+          name: 'Vieux',
+          parents: [s.props.DOSSIER_MEDIAS!],
+          dossier: true,
+          mimeType: DOSSIER,
+          trashed: true,
+        });
+        s.drive.ajouter({
+          name: 'plan-a.pdf',
+          parents: [plans],
+          mimeType: 'application/pdf',
+          contenu: contenu(30),
+        });
+        s.drive.ajouter({
+          name: 'facade.jpg',
+          parents: [plans],
+          mimeType: 'image/jpeg',
+          contenu: contenu(10),
+        });
+        s.drive.ajouter({ name: 'notes.txt', parents: [plans], contenu: contenu(10) });
+        creerDossier('sous-dossier', plans); // pas de rubrique imbriquée
+        const r = medias();
+        expect(r.categories.map((c: { id: string }) => c.id)).toEqual([
+          'visite',
+          'photos-avant',
+          'photos-travaux',
+          '3d',
+          'mes_croquis',
+          'photos-plans',
+          'photos-projections',
+        ]);
+        const p = r.categories[5];
+        expect(p).toMatchObject({
+          id: 'photos-plans',
+          nom: 'Plans',
+          dossier: 'photos-plans',
+          genre: 'dossier',
+          tailleMax: 200 * MIO,
+        });
+        expect(p.extensions).toEqual(expect.arrayContaining(['jpg', 'mp4', 'pdf', 'dessin']));
+        expect(p.fichiers.map((f: { nom: string }) => f.nom)).toEqual(['facade.jpg', 'plan-a.pdf']);
+        expect(r.categories[4].nom).toBe('Mes croquis');
+        expect(r.categories[0].fichiers).toEqual([]);
+        expect(s.drive.creations()).toBe(6); // rien de créé pour les dossiers ajoutés à la main
+      });
+
+      it('téléverse un PDF dans un dossier créé à la main, puis le lit et le met à la corbeille', () => {
+        medias();
+        const plans = creerDossier('photos-plans');
+        const taille = 3000;
+        const d = s.post({
+          action: 'televerserDebut',
+          jeton: JETON,
+          categorie: 'photos-plans',
+          nom: 'Plan RDC.pdf',
+          mime: 'application/pdf',
+          taille,
+        });
+        expect(d.ok).toBe(true);
+        const appel = s.drive.appels.at(-1)!;
+        expect(JSON.parse(appel.options.payload as string)).toEqual({
+          name: 'Plan RDC.pdf',
+          parents: [plans],
+          mimeType: 'application/pdf',
+        });
+        const fin = s.post({
+          action: 'televerserMorceau',
+          jeton: JETON,
+          televersement: d.televersement,
+          debut: 0,
+          donnees: Buffer.from(contenu(taille)).toString('base64'),
+        });
+        expect(fin).toMatchObject({
+          ok: true,
+          termine: true,
+          media: { nom: 'Plan RDC.pdf', mime: 'application/pdf' },
+        });
+        const lu = s.get({
+          action: 'morceau',
+          jeton: JETON,
+          id: fin.media.id,
+          debut: '0',
+          fin: String(taille),
+        });
+        expect(lu).toMatchObject({ ok: true, taille });
+        expect(medias().categories[4].fichiers.map((f: { id: string }) => f.id)).toEqual([fin.media.id]);
+        expect(s.post({ action: 'corbeille', jeton: JETON, id: fin.media.id })).toEqual({ ok: true });
+        expect(s.drive.elements.get(fin.media.id)!.trashed).toBe(true);
+      });
+
+      it('refuse un dossier qui n’existe pas, un format refusé, un fichier hors des rubriques', () => {
+        medias();
+        const plans = creerDossier('photos-plans');
+        const debut = (o: Record<string, unknown>) =>
+          s.post({ action: 'televerserDebut', jeton: JETON, ...o });
+        expect(debut({ categorie: 'inexistant', nom: 'a.pdf', taille: 10 }).erreur).toBe(
+          'categorie_inconnue',
+        );
+        expect(debut({ categorie: '.cache', nom: 'a.pdf', taille: 10 }).erreur).toBe('categorie_inconnue');
+        expect(debut({ categorie: { id: 'x' }, nom: 'a.pdf', taille: 10 }).erreur).toBe('categorie_inconnue');
+        expect(debut({ categorie: 'photos-plans', nom: 'a.exe', taille: 10 }).erreur).toBe(
+          'extension_refusee',
+        );
+        expect(debut({ categorie: 'photos-plans', nom: 'a.m4a', taille: 10 }).erreur).toBe(
+          'extension_refusee',
+        );
+        expect(debut({ categorie: 'photos-plans', nom: 'a.mp4', taille: 200 * MIO + 1 }).erreur).toBe(
+          'fichier_trop_gros',
+        );
+        expect(s.drive.appels.some((a) => a.url.includes('/upload/'))).toBe(false);
+        // Fichiers hors des rubriques : à la racine de medias, dans un sous-sous-dossier,
+        // dans un doublon d'une rubrique connue, dans un dossier caché, ou ailleurs dans Drive.
+        const racine = s.drive.ajouter({ name: 'a.pdf', parents: [s.props.DOSSIER_MEDIAS!] });
+        const sous = creerDossier('sous', plans);
+        const imbrique = s.drive.ajouter({ name: 'b.pdf', parents: [sous] });
+        const doublon = creerDossier('visite');
+        const dansDoublon = s.drive.ajouter({ name: 'c.jpg', parents: [doublon] });
+        const cache = creerDossier('.cache');
+        const dansCache = s.drive.ajouter({ name: 'd.jpg', parents: [cache] });
+        const ailleurs = s.drive.ajouter({ name: 'e.pdf', parents: [s.drive.dossierClasseurs] });
+        for (const id of [racine, imbrique, dansDoublon, dansCache, ailleurs, plans, sous]) {
+          expect(s.get({ action: 'morceau', jeton: JETON, id, debut: '0', fin: '1' }).erreur).toBe(
+            'fichier_interdit',
+          );
+          expect(s.post({ action: 'corbeille', jeton: JETON, id }).erreur).toBe('fichier_interdit');
+        }
+        const pdf = s.drive.ajouter({ name: 'ok.pdf', parents: [plans], contenu: contenu(5) });
+        expect(s.get({ action: 'morceau', jeton: JETON, id: pdf, debut: '0', fin: '5' }).ok).toBe(true);
+      });
+
+      it('diagnostic et initialiserMedias comptent aussi ces rubriques', () => {
+        medias();
+        const plans = creerDossier('photos-plans');
+        s.drive.ajouter({ name: 'plan.pdf', parents: [plans], contenu: contenu(5) });
+        const d = s.get({ action: 'diagnostic', jeton: JETON });
+        expect(d.medias.dossiers['photos-plans']).toBe(true);
+        expect(d.medias.fichiers['photos-plans']).toBe(1);
+        expect(JSON.stringify(d)).not.toMatch(/drv\d/);
+        s.lancer('initialiserMedias');
+        expect(s.journal.at(-1)).toBe(
+          'Dossier prêt : follhome/medias/photos-plans (1 fichier(s) reconnu(s)).',
+        );
+      });
     });
 
     it('refuse sans jeton', () => {
@@ -1151,6 +1343,7 @@ describe('script Apps Script', () => {
       [{ categorie: 'photos-travaux', nom: 'plan.jpg', taille: 40 * 1024 * 1024 + 1 }, 'fichier_trop_gros'],
       [{ categorie: '3d', nom: 'maison.glb', taille: 300 * 1024 * 1024 + 1 }, 'fichier_trop_gros'],
       [{ categorie: 'autre', nom: 'a.jpg', taille: 10 }, 'categorie_inconnue'],
+      [{ categorie: '', nom: 'a.jpg', taille: 10 }, 'categorie_inconnue'],
       [{ categorie: '3d', nom: 'a.glb', taille: 1.5 }, 'taille_invalide'],
     ])('refuse le téléversement %o', (fichier, erreur) => {
       expect(s.post({ action: 'televerserDebut', jeton: JETON, ...fichier }).erreur).toBe(erreur);
@@ -1168,7 +1361,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.7.0');
+      expect(d.version).toBe('1.8.0');
       expect(d.medias.dossiers).toEqual({
         visite: false,
         'photos-avant': false,
@@ -1254,6 +1447,129 @@ describe('script Apps Script', () => {
       expect(envoyer({}, 'courtier').ok).toBe(true);
       expect([...s.drive.elements.values()].some((e) => e.name === 'courtier.json')).toBe(true);
       expect(s.post({ action: 'notes', cle: 'compromis', notes: {} }).erreur).toBe('jeton_invalide');
+    });
+  });
+
+  describe('travaux des deux maisons (1.8.0)', () => {
+    const avecVente = () => charger({ ...PROPS, ID_TRAVAUX_VENTE: 'id-travaux-vente' });
+    const vente = (x: ReturnType<typeof charger>) => x.classeurs['id-travaux-vente']!;
+    const colonneA = (x: ReturnType<typeof charger>, onglet: string) =>
+      vente(x).valeurs[onglet]!.map((l) => l[0]);
+
+    it('lit le classeur de la maison vendue et le nom des maisons', () => {
+      expect(s.get({ action: 'lire', jeton: JETON }).travauxVente).toBeUndefined();
+      const x = avecVente();
+      const r = x.get({ action: 'lire', jeton: JETON });
+      expect(r.nomsTravaux).toEqual({ achat: 'Maison des Tilleuls', vente: 'Maison des Saules' });
+      expect(JSON.stringify(r.travauxVente.Détail)).toContain('Jardin – tâche 1');
+      expect(x.get({ action: 'diagnostic', jeton: JETON }).proprietes.ID_TRAVAUX_VENTE).toBe(true);
+    });
+
+    it('écrit une colonne de « Détail » dans le classeur de la maison choisie', () => {
+      const x = avecVente();
+      const r = x.post({
+        action: 'ecrire',
+        jeton: JETON,
+        maison: 'vente',
+        tableau: 'detail',
+        cle: { lot: '02 Jardin', poste: 'Jardin – tâche 1' },
+        libelle: 'Jardin – tâche 1',
+        colonne: 'quantite',
+        valeur: '4,5',
+      });
+      expect(r).toMatchObject({ ok: true, valeurs: { quantite: 4.5 } });
+      const sans = x.post({
+        action: 'ecrire',
+        jeton: JETON,
+        tableau: 'detail',
+        cle: { lot: '02 Jardin', poste: 'Jardin – tâche 1' },
+        libelle: 'Jardin – tâche 1',
+        colonne: 'quantite',
+        valeur: 2,
+      });
+      expect(sans.erreur).toBe('ligne_modifiee'); // tâche absente du classeur de la maison achetée
+    });
+
+    it('ajoute une tâche après la dernière de son poste, formules gardées', () => {
+      const x = avecVente();
+      const r = x.post({
+        action: 'ajouterTravaux',
+        jeton: JETON,
+        ajout: {
+          sorte: 'poste',
+          maison: 'vente',
+          lot: '02 Jardin',
+          poste: 'Tailler la haie',
+          quantite: 1,
+          tva: 0.1,
+        },
+      });
+      expect(r).toMatchObject({ ok: true, onglet: 'Détail' });
+      const detail = vente(x).valeurs['Détail']!;
+      expect(detail[r.ligne - 1]!.slice(0, 4)).toEqual(['02 Jardin', 'Tailler la haie', 1, '']);
+      expect(detail[r.ligne - 2]![0]).toBe('02 Jardin');
+      expect(detail[r.ligne]![0]).toBe('03 Petites réparations');
+      // Formule du total recopiée depuis la ligne voisine ; statut par défaut.
+      expect(vente(x).formules['Détail']![r.ligne - 1]![4]).toBe('=FORMULE()');
+      expect(detail[r.ligne - 1]![14]).toBe('À chiffrer');
+      expect(x.cache.size).toBe(0);
+      // En double : refusé.
+      const double = x.post({
+        action: 'ajouterTravaux',
+        jeton: JETON,
+        ajout: { sorte: 'poste', maison: 'vente', lot: '02 Jardin', poste: 'tailler la haie' },
+      });
+      expect(double.erreur).toBe('poste_existant');
+    });
+
+    it('ajoute un poste après le dernier, dans « Synthèse » et « Suivi », sans toucher aux autres', () => {
+      const x = avecVente();
+      const r = x.post({
+        action: 'ajouterTravaux',
+        jeton: JETON,
+        ajout: { sorte: 'lot', maison: 'vente', nom: '04 Cave', enveloppe: 300 },
+      });
+      expect(r).toMatchObject({ ok: true, ligneSynthese: 7 });
+      expect(colonneA(x, 'Synthèse').slice(3)).toEqual([
+        '01 Rafraîchissement avant visites',
+        '02 Jardin',
+        '03 Petites réparations',
+        '04 Cave',
+      ]);
+      // La ligne copiée garde la formule du dernier poste, la nouvelle aussi.
+      expect(vente(x).formules['Synthèse']![5]![1]).toBe('=FORMULE()');
+      expect(vente(x).formules['Synthèse']![6]![1]).toBe('=FORMULE()');
+      const suivi = vente(x).valeurs.Suivi!;
+      const i = suivi.findIndex((l) => l[0] === '04 Cave');
+      expect(suivi[i - 1]![0]).toBe('03 Petites réparations');
+      expect(suivi[i + 1]![0]).toBe('Aléas et imprévus');
+      expect(suivi[i]![1]).toBe(300);
+      const avant = charger({ ...PROPS, ID_TRAVAUX_VENTE: 'id-travaux-vente' });
+      const enveloppe03 = vente(avant).valeurs.Suivi!.find((l) => l[0] === '03 Petites réparations')![1];
+      expect(suivi[i - 1]![1]).toBe(enveloppe03);
+    });
+
+    it('refuse un poste si la structure n’est pas celle attendue, sans rien modifier', () => {
+      const x = avecVente();
+      const avant = JSON.stringify(x.classeurs['id-travaux']!.valeurs);
+      // Le classeur de la maison achetée du jeu d'essai n'a pas de tableau de postes dans « Synthèse ».
+      const r = x.post({
+        action: 'ajouterTravaux',
+        jeton: JETON,
+        ajout: { sorte: 'lot', maison: 'achat', nom: '11 Garage' },
+      });
+      expect(r.erreur).toBe('structure_inattendue');
+      expect(JSON.stringify(x.classeurs['id-travaux']!.valeurs)).toBe(avant);
+      expect(
+        s.post({
+          action: 'ajouterTravaux',
+          jeton: JETON,
+          ajout: { sorte: 'lot', maison: 'vente', nom: 'X Y' },
+        }).erreur,
+      ).toBe('classeur_non_configure');
+      expect(s.post({ action: 'ajouterTravaux', jeton: JETON, ajout: { sorte: 'lot' } }).erreur).toBe(
+        'maison_invalide',
+      );
     });
   });
 });

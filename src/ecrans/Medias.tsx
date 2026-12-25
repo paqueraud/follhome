@@ -12,6 +12,8 @@ import { date } from '../composants/format.ts';
 import {
   IconeAjout,
   IconeCube,
+  IconeDocument,
+  IconeDossier,
   IconeMicro,
   IconePanorama,
   IconePhoto,
@@ -40,10 +42,9 @@ import {
   urlFichier,
   urlVignette,
   useMedias,
+  useRubriques,
 } from '../data/medias.ts';
 import {
-  CATEGORIES_MEDIAS,
-  categorie as trouverCategorie,
   estPanorama,
   extension,
   jourDuMedia,
@@ -97,6 +98,24 @@ const EXTENSION_DU_TYPE: Record<string, string> = {
   'audio/ogg': 'ogg',
 };
 
+/** Adresse d'une fiche (l'identifiant d'une rubrique générique est un nom de dossier). */
+function lienFiche(c: CategorieMedia, idMedia: string): string {
+  return `/medias/${encodeURIComponent(c.id)}/${encodeURIComponent(idMedia)}`;
+}
+
+/** Icône d'une rubrique, selon son genre. */
+function IconeRubrique({ c, className }: { c: CategorieMedia; className?: string }) {
+  const Icone =
+    c.genre === 'modele3d'
+      ? IconeCube
+      : c.genre === 'visite'
+        ? IconeVideo
+        : c.genre === 'dossier'
+          ? IconeDossier
+          : IconePhoto;
+  return <Icone className={className} />;
+}
+
 /** Renomme une prise de vue : « Visite 2026-12-21 14-05-12 – vidéo.mp4 » (l'iPhone nomme tout « image.jpg »). */
 function renommer(f: File, prefixe: string, suffixe = ''): File {
   const ext = extension(f.name) || EXTENSION_DU_TYPE[f.type.split(';')[0]!] || 'bin';
@@ -137,9 +156,11 @@ function Vignette({ m, className = '' }: { m: Media; className?: string }) {
     queryFn: () => urlVignette(m),
     staleTime: Infinity,
     retry: 1,
-    enabled: n === 'photo' || (n === 'video' && !estLocal(m)),
+    // Drive calcule aussi une vignette pour les vidéos et les PDF (première page).
+    enabled: n === 'photo' || ((n === 'video' || n === 'pdf') && !estLocal(m)),
   });
-  const Icone = n === 'video' ? IconeVideo : n === 'audio' ? IconeMicro : IconePhoto;
+  const Icone =
+    n === 'video' ? IconeVideo : n === 'audio' ? IconeMicro : n === 'pdf' ? IconeDocument : IconePhoto;
   return (
     <div className="relative" role="img" aria-label={m.nom}>
       {q.data ? (
@@ -156,6 +177,11 @@ function Vignette({ m, className = '' }: { m: Media; className?: string }) {
       {n === 'video' && (
         <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
           ▶{m.duree ? ` ${duree(m.duree)}` : ''}
+        </span>
+      )}
+      {n === 'pdf' && (
+        <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
+          PDF
         </span>
       )}
       {estPanorama(m) && (
@@ -238,6 +264,25 @@ function BoutonsAjout({
           Ajouter une maquette GLB
         </button>
         {entree('import', tout, { multiple: true })}
+      </div>
+    );
+  }
+
+  if (c.genre === 'dossier') {
+    // Rubrique créée dans Drive : photos, vidéos et PDF.
+    return (
+      <div className="flex gap-2">
+        <button type="button" onClick={() => ouvrir('import')} className={principal}>
+          <IconeAjout className="text-xl" />
+          Ajouter des fichiers
+        </button>
+        <button type="button" onClick={photo} className={second}>
+          <IconePhoto className="text-xl" />
+          Prendre une photo
+        </button>
+        {entree('import', `image/*,video/*,application/pdf,${tout}`, { multiple: true })}
+        {entree('photo', 'image/*', { capture: true })}
+        {appareil}
       </div>
     );
   }
@@ -435,7 +480,7 @@ function Grille({ c, fichiers }: { c: CategorieMedia; fichiers: Media[] }) {
       {fichiers.map((m) => (
         <li key={m.id}>
           <Link
-            to={`/medias/${c.id}/${encodeURIComponent(m.id)}`}
+            to={lienFiche(c, m.id)}
             className="block overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-teal-600"
             aria-label={m.nom}
           >
@@ -483,7 +528,9 @@ function ParJour({ c, fichiers }: { c: CategorieMedia; fichiers: Media[] }) {
 
 export function GalerieMedias() {
   const [params, setParams] = useSearchParams();
-  const c = trouverCategorie(params.get('c')) ?? CATEGORIES_MEDIAS[0]!;
+  const { rubriques, trouver } = useRubriques();
+  // Par défaut : la première rubrique, « Visite ».
+  const c = trouver(params.get('c')) ?? rubriques[0]!;
   const { q, visibles, rubriqueInconnue } = useListeRubrique(c.id);
   const { data, isPending, error } = q;
   const { envois } = useEnvois();
@@ -507,7 +554,7 @@ export function GalerieMedias() {
     for (const f of fichiers) {
       try {
         const pret = await preparer(c, f, prise, reduire);
-        const v = validerFichier(c.id, pret.name, pret.size, pret.type);
+        const v = validerFichier(c.id, pret.name, pret.size, pret.type, c);
         if (!v.ok) {
           erreurs.push(`${f.name} : ${messageCode(v.erreur)}`);
           continue;
@@ -525,11 +572,15 @@ export function GalerieMedias() {
   return (
     <div>
       <TitreEcran sousTitre="Rangés dans Google Drive, à côté des classeurs">Photos et 3D</TitreEcran>
-      <div className="mb-3 grid grid-cols-4 gap-1.5" role="tablist" aria-label="Rubriques">
-        {CATEGORIES_MEDIAS.map((x) => {
+      {/* Une rubrique par dossier de follhome/medias : grille de 2 ou 3 colonnes qui passe à la ligne. */}
+      <div
+        className={`mb-3 grid gap-1.5 ${rubriques.length === 2 || rubriques.length === 4 ? 'grid-cols-2' : 'grid-cols-3'}`}
+        role="tablist"
+        aria-label="Rubriques"
+      >
+        {rubriques.map((x) => {
           const actif = x.id === c.id;
           const n = nombre(x.id);
-          const Icone = x.genre === 'modele3d' ? IconeCube : x.genre === 'visite' ? IconeVideo : IconePhoto;
           return (
             <button
               key={x.id}
@@ -537,14 +588,14 @@ export function GalerieMedias() {
               role="tab"
               aria-selected={actif}
               onClick={() => setParams({ c: x.id }, { replace: true })}
-              className={`flex min-h-14 flex-col items-center justify-center rounded-xl px-1 text-xs leading-tight font-semibold ring-1 ${
+              className={`flex min-h-14 min-w-0 flex-col items-center justify-center rounded-xl px-1 py-1 text-center text-xs leading-tight font-semibold break-words ring-1 ${
                 actif
                   ? 'bg-slate-900 text-white ring-slate-900 dark:bg-white dark:text-slate-900 dark:ring-white'
                   : 'bg-white text-slate-700 ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
               }`}
             >
-              <Icone className="mb-0.5 text-base" />
-              {x.nom}
+              <IconeRubrique c={x} className="mb-0.5 shrink-0 text-base" />
+              <span className="max-w-full">{x.nom}</span>
               {n !== undefined && <span className="font-normal opacity-75">{n}</span>}
             </button>
           );
@@ -554,8 +605,10 @@ export function GalerieMedias() {
 
       {rubriqueInconnue && (
         <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-          Le script Google ne connaît pas encore cette rubrique : recopiez Code.gs et Noyau.gs (version 1.7.0)
-          puis publiez une nouvelle version. Les prises de vue restent sur l’appareil en attendant.
+          {c.genre === 'dossier'
+            ? `Le dossier « ${c.dossier} » n’est pas (ou plus) dans follhome/medias de Google Drive, ou le script n’est pas à jour : recréez le dossier, ou recopiez Code.gs et Noyau.gs puis publiez une nouvelle version.`
+            : 'Le script Google ne connaît pas encore cette rubrique : recopiez Code.gs et Noyau.gs (version 1.7.0) puis publiez une nouvelle version.'}{' '}
+          Les prises de vue restent sur l’appareil en attendant.
         </p>
       )}
 
@@ -619,14 +672,14 @@ export function GalerieMedias() {
           </p>
         ) : c.genre === 'visite' ? (
           <ParJour c={c} fichiers={filtres} />
-        ) : c.genre === 'photo' ? (
+        ) : c.genre === 'photo' || c.genre === 'dossier' ? (
           <Grille c={c} fichiers={filtres} />
         ) : (
           <ul className="space-y-2">
             {filtres.map((m) => (
               <li key={m.id}>
                 <Link
-                  to={`/medias/${c.id}/${encodeURIComponent(m.id)}`}
+                  to={lienFiche(c, m.id)}
                   className="flex min-h-16 items-center gap-3 rounded-2xl bg-white p-3 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
                 >
                   <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-teal-600 to-slate-800 text-white">
@@ -932,6 +985,53 @@ function Son({ m }: { m: Media }) {
   );
 }
 
+/**
+ * PDF : affiché en grand par le lecteur du navigateur, depuis le fichier téléchargé (URL blob),
+ * avec un bouton « Ouvrir » (nouvel onglet) pour les téléphones qui n'en montrent qu'un aperçu.
+ */
+function DocumentPdf({ m }: { m: Media }) {
+  const { q, part } = useFichier(m);
+  if (q.isError) return <Erreur message={`PDF indisponible : ${q.error.message}`} />;
+  if (!q.data) {
+    return (
+      <div className="flex h-[50vh] flex-col items-center justify-center gap-3 rounded-2xl bg-slate-100 p-6 dark:bg-slate-800">
+        <IconeDocument className="animate-pulse text-5xl text-teal-700 dark:text-teal-300" />
+        <p className="text-sm">Téléchargement du PDF… {Math.round(part * 100)} %</p>
+        <div className="w-full max-w-xs">
+          <BarreProgression part={part} libelle="Téléchargement du PDF" />
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          {taille(m.taille)} · gardé ensuite sur l’appareil
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <object
+        data={q.data}
+        type="application/pdf"
+        aria-label={m.nom}
+        className="h-[70vh] w-full rounded-xl bg-white ring-1 ring-slate-200 dark:ring-slate-800"
+      >
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm">
+          <IconeDocument className="text-5xl text-teal-700 dark:text-teal-300" />
+          Ce navigateur n’affiche pas le PDF ici : utilisez « Ouvrir ».
+        </div>
+      </object>
+      <a
+        href={q.data}
+        target="_blank"
+        rel="noopener"
+        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-semibold text-white dark:bg-teal-400 dark:text-slate-950"
+      >
+        <IconeDocument className="text-lg" />
+        Ouvrir
+      </a>
+    </div>
+  );
+}
+
 function Maquette({ m }: { m: Media }) {
   const [part, setPart] = useState(0);
   const q = useQuery({
@@ -966,7 +1066,8 @@ function Maquette({ m }: { m: Media }) {
 export function FicheMedia() {
   const { categorie: idCat, id } = useParams();
   const naviguer = useNavigate();
-  const c = trouverCategorie(idCat);
+  const { trouver } = useRubriques();
+  const c = trouver(idCat);
   const { q, visibles, dessins } = useListeRubrique(c?.id ?? 'visite');
   const liste = visibles ?? [];
   const i = liste.findIndex((x) => x.id === id);
@@ -974,18 +1075,18 @@ export function FicheMedia() {
   if (!c) return <Erreur message="Rubrique inconnue." />;
   if (!visibles)
     return q.isPending && !q.error ? <Chargement /> : <Erreur message={q.error?.message ?? ''} />;
-  const retour = `/medias?c=${c.id}`;
+  const retour = `/medias?c=${encodeURIComponent(c.id)}`;
   if (!m) {
     // Envoi abouti pendant qu'on regardait le média local : on suit celui de Drive.
     const remplacant = id ? remplacantDe(id) : undefined;
     if (remplacant && liste.some((x) => x.id === remplacant))
-      return <Navigate replace to={`/medias/${c.id}/${encodeURIComponent(remplacant)}`} />;
+      return <Navigate replace to={lienFiche(c, remplacant)} />;
     if (remplacant) return <Chargement />;
     return <Erreur message="Ce fichier n’existe plus dans Google Drive." />;
   }
   const aller = (k: number) => {
     const cible = liste[k];
-    if (cible) naviguer(`/medias/${c.id}/${encodeURIComponent(cible.id)}`, { replace: true });
+    if (cible) naviguer(lienFiche(c, cible.id), { replace: true });
   };
   const n = nature(m);
   const dessin = dessins.find((d) => d.nom === nomDessin(m.nom));
@@ -1016,6 +1117,8 @@ export function FicheMedia() {
         <Maquette m={m} />
       ) : n === 'audio' ? (
         <Son m={m} />
+      ) : n === 'pdf' ? (
+        <DocumentPdf m={m} />
       ) : n === 'video' ? (
         cadre('Vidéo', false, (plein) => <Video m={m} plein={plein} />)
       ) : estPanorama(m) ? (

@@ -2,7 +2,7 @@
 // Le reste de l'application ne connaît que ces types.
 import type { Cellule, Grille, Statut, StatutTravaux } from './cellules.ts';
 import type { CleChiffre, LigneSynthese } from './synthese.ts';
-import type { Classeur } from './schemas.ts';
+import type { Classeur, Maison } from './schemas.ts';
 import type { MetaSaisie } from './entrees.ts';
 
 /** Réponse de l'action « lire » du script (et du mode démonstration). */
@@ -14,6 +14,10 @@ export interface ReponseLire {
   revenus: boolean;
   principal: Record<string, Grille>;
   travaux: Record<string, Grille>;
+  /** Classeur des travaux de la maison vendue (absent s'il n'est pas configuré). */
+  travauxVente?: Record<string, Grille>;
+  /** Nom de chaque maison, tiré du titre de son classeur des travaux (« X – suivi des travaux »). */
+  nomsTravaux?: Partial<Record<Maison, string>>;
   avertissements: string[];
   /** Formules, formats et listes des cellules de saisie (fournis par le script). */
   saisies?: MetaSaisie[];
@@ -148,6 +152,10 @@ export interface Poste {
   unite: string | null;
   totalTtc: number | null;
   metier: string | null;
+  puFourniture: number | null;
+  heuresParUnite: number | null;
+  /** Fraction : 0,1 pour 10 %. */
+  tva: number | null;
   hypothese: string | null;
   statut: StatutTravaux | null;
   statutBrut: string | null;
@@ -159,6 +167,18 @@ export interface Poste {
   notes: string | null;
   /** Autres colonnes de chiffrage (fournitures, main-d'œuvre, heures…), pour la fiche. */
   chiffrage: Record<string, Cellule>;
+}
+
+export interface TravauxMaison {
+  maison: Maison;
+  /** Nom affiché de la maison. */
+  nom: string;
+  resume: Repere[];
+  lots: LotTravaux[];
+  aChiffrer: string[];
+  postes: Poste[];
+  /** Métiers de l'onglet « Taux » (pour le taux horaire d'une tâche). */
+  metiers: string[];
 }
 
 export interface TableReference {
@@ -181,12 +201,10 @@ export interface Modele {
   astuces: Astuce[];
   idees: Idee[];
   echeancier: LigneEcheancier[];
-  travaux: {
-    resume: Repere[];
-    lots: LotTravaux[];
-    aChiffrer: string[];
-    postes: Poste[];
-  };
+  /** Travaux de la maison achetée. */
+  travaux: TravauxMaison;
+  /** Travaux de la maison vendue, si son classeur est configuré. */
+  travauxVente: TravauxMaison | null;
   references: TableReference[];
   charges: TableReference | null;
   avertissements: Avertissement[];
