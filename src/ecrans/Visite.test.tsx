@@ -315,7 +315,7 @@ describe('bandeau des envois de médias', () => {
     expect(within(attente).getByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
   });
 
-  it('propose Photo, Galerie et Documents dans les pièces d’une tâche', async () => {
+  it('propose Photo, Vidéo, Galerie et Documents dans les pièces d’une tâche', async () => {
     afficher(
       '/travaux/poste?' +
         new URLSearchParams({ lot: '00 Préparation', poste: 'Préparation – poste 1' }).toString(),
@@ -328,5 +328,10 @@ describe('bandeau des envois de médias', () => {
     expect(docs).not.toMatch(/image|video|\.jpg|\.mp4/);
     expect(within(carte).getByTestId('choisir-galerie')).toHaveAttribute('accept', 'image/*,video/*');
     expect(within(carte).getByRole('button', { name: 'Photo' })).toBeInTheDocument();
+    // « Vidéo » filme directement avec l'appareil du téléphone.
+    expect(within(carte).getByRole('button', { name: 'Vidéo' })).toBeInTheDocument();
+    const video = within(carte).getByTestId('prise-video');
+    expect(video).toHaveAttribute('accept', 'video/*');
+    expect(video).toHaveAttribute('capture', 'environment');
   });
 });

@@ -307,11 +307,11 @@ function BoutonsAjout({
   }
 
   if (c.genre === 'dossier') {
-    // Rubrique créée dans Drive, pièces d'une tâche : photo, galerie, documents.
+    // Rubrique créée dans Drive, pièces d'une tâche : photo, vidéo, galerie, documents.
     const petit =
       'flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-xs font-semibold';
     return (
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={photo}
@@ -322,10 +322,18 @@ function BoutonsAjout({
         </button>
         <button
           type="button"
+          onClick={() => ouvrir('video')}
+          className={`${petit} bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950`}
+        >
+          <IconeVideo className="text-xl" />
+          Vidéo
+        </button>
+        <button
+          type="button"
           onClick={() => ouvrir('galerie')}
           className={`${petit} ring-1 ring-teal-700/50 text-teal-900 dark:text-teal-200`}
         >
-          <IconeVideo className="text-xl" />
+          <IconePhoto className="text-xl" />
           Galerie
         </button>
         <button
@@ -337,6 +345,7 @@ function BoutonsAjout({
           Documents
         </button>
         {entree('galerie', 'image/*,video/*', { multiple: true })}
+        {entree('video', 'video/*', { capture: true })}
         {entree('import', filtreDocuments(c), { multiple: true })}
         {entree('photo', 'image/*', { capture: true })}
         {appareil}
