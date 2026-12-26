@@ -796,12 +796,20 @@ export function FichePoste() {
     <div className="space-y-4">
       {retour}
       <TitreEcran sousTitre={p.lot}>{p.poste}</TitreEcran>
-      <div className="flex flex-wrap items-center gap-2">
-        <PastilleStatutTravaux statut={p.statut} brut={p.statutBrut} />
-        {p.datePrevue && (
-          <span className="text-sm text-slate-600 dark:text-slate-400">Prévu le {date(p.datePrevue)}</span>
+      <Carte>
+        <SelecteurStatutTravaux
+          statut={p.statut}
+          onChange={(s) => setErreurStatut(enregistrer('statut', s))}
+        />
+        {erreurStatut && (
+          <p role="alert" className="mt-1 text-sm font-medium text-red-700 dark:text-red-300">
+            {erreurStatut}
+          </p>
         )}
-      </div>
+      </Carte>
+      {p.datePrevue && (
+        <p className="text-sm text-slate-600 dark:text-slate-400">Prévu le {date(p.datePrevue)}</p>
+      )}
 
       <Carte titre="Chiffrage">
         <Montants lignes={lecture} />
@@ -955,18 +963,6 @@ export function FichePoste() {
         <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">
           Le total TTC se recalcule dans le classeur après l’envoi.
         </p>
-      </Carte>
-
-      <Carte>
-        <SelecteurStatutTravaux
-          statut={p.statut}
-          onChange={(s) => setErreurStatut(enregistrer('statut', s))}
-        />
-        {erreurStatut && (
-          <p role="alert" className="mt-1 text-sm font-medium text-red-700 dark:text-red-300">
-            {erreurStatut}
-          </p>
-        )}
       </Carte>
 
       <Carte titre="Suivi">
