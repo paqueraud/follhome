@@ -248,3 +248,25 @@ se confirme toujours. Pour l'activer : recopiez `Code.gs` **et** `Noyau.gs`, enr
 n'est pas à jour, l'application affiche « Le script n'est pas à jour » et le classeur reste intact.
 La version 1.8.0 ajoute aussi une rubrique de « Photos et 3D » par sous-dossier de `follhome/medias`
 (voir plus haut).
+
+## Photos, vidéos et documents des tâches (version 1.10.0)
+
+Chaque fiche de tâche a une carte « Photos, vidéos et documents » : photos, vidéos, mémos vocaux,
+PDF, Word, Excel, OpenDocument, texte et CSV (200 Mo au plus par fichier). Les fichiers vont dans
+Google Drive :
+
+```
+<dossier de la maison>/<poste>/<tâche>/
+```
+
+1. Recopiez `Code.gs` et `Noyau.gs`, puis **Déployer → Gérer les déploiements → modifier → Nouvelle
+   version**.
+2. Facultatif : dans **Propriétés du script**, renseignez `DOSSIER_TRAVAUX_ACHAT` et
+   `DOSSIER_TRAVAUX_VENTE` avec l'identifiant du dossier de chaque maison (la fin de son adresse
+   dans Drive, après `folders/`). Sans elles, le script crée au premier envoi
+   `follhome/travaux/Maison achetée` et `follhome/travaux/Maison vendue`, et retient leur
+   identifiant tout seul.
+3. Les dossiers d'un poste et d'une tâche sont créés au premier fichier envoyé. Renommer une tâche,
+   la changer de poste ou renommer un poste dans l'application renomme ou déplace aussi son
+   dossier. Supprimer une tâche ou un poste laisse ses fichiers dans Drive.
+4. Un fichier déposé à la main dans le dossier d'une tâche apparaît dans sa fiche.

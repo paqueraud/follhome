@@ -4,12 +4,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CATEGORIES_MEDIAS,
+  categorieTache,
   definitionCategorie,
   definitionRecue,
   morceaux,
   rubriquesDepuisDossiers,
   TAILLE_MORCEAU,
   validerFichier,
+  type CategorieAvecFichiers,
   type CategorieMedia,
   type IdCategorie,
   type Media,
@@ -196,6 +198,40 @@ export function useMedias() {
     staleTime: 60_000,
     retry: 1,
     ...(gardee ? { initialData: gardee.liste, initialDataUpdatedAt: gardee.le } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Pièces jointes d'une tâche de travaux (rubrique « tache:… »)
+
+/** Fichiers d'une tâche (aucun dossier n'est créé tant que rien n'est envoyé). */
+export async function lirePiecesTache(
+  cat: IdCategorie,
+  r: Reglages = lireReglages(),
+): Promise<CategorieAvecFichiers> {
+  const def = categorieTache(cat);
+  if (!def) throw new ErreurScript('categorie_inconnue', MESSAGES_ENVOI.categorie_inconnue!);
+  if (estModeDemo(r)) {
+    const liste = await mediasDemo();
+    return { ...def, fichiers: liste.filter((m) => m.categorie === cat).map(versMedia) };
+  }
+  // POST : les noms du poste et de la tâche ne passent pas dans l'adresse.
+  const rep = await appelerPost<{ ok: true; categorie: CategorieAvecFichiers }>(r.urlScript, {
+    action: 'piecesTache',
+    jeton: r.jeton,
+    categorie: cat,
+  });
+  return rep.categorie;
+}
+
+export function usePiecesTache(cat: IdCategorie, actif = true) {
+  const r = useReglages();
+  return useQuery<CategorieAvecFichiers, Error>({
+    queryKey: ['medias', sourceMedias(r), 'tache', cat],
+    queryFn: () => lirePiecesTache(cat, r),
+    staleTime: 60_000,
+    retry: 1,
+    enabled: actif,
   });
 }
 
@@ -413,7 +449,9 @@ const MESSAGES_ENVOI: Record<string, string> = {
     'Rubrique inconnue du script : son dossier n’existe plus dans follhome/medias, ou le script n’est pas à jour (recopiez Code.gs et Noyau.gs puis redéployez).',
   televersement_inconnu: 'Envoi interrompu trop longtemps : recommencez.',
   televersement_echoue: 'Google Drive a refusé l’envoi.',
-  action_inconnue: 'Le script n’est pas à jour (version 1.8.0 nécessaire).',
+  action_inconnue: 'Le script n’est pas à jour (version 1.10.0 nécessaire).',
+  tache_inconnue: 'Cette tâche n’existe plus dans le classeur des travaux.',
+  classeur_non_configure: 'Le classeur des travaux de cette maison n’est pas branché dans le script.',
 };
 
 /** Message lisible pour un code de refus (contrôle fait avant l'envoi). */

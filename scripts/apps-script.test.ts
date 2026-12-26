@@ -213,6 +213,12 @@ function fauxDrive() {
     return {
       getId: () => id,
       getName: () => e.name,
+      setName: (nom: string) => {
+        e.name = nom;
+      },
+      moveTo: (dest: { getId: () => string }) => {
+        e.parents = [dest.getId()];
+      },
       isTrashed: () => e.trashed,
       getFoldersByName: (nom: string) =>
         iterateur(
@@ -1365,7 +1371,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.9.0');
+      expect(d.version).toBe('1.10.0');
       expect(d.medias.dossiers).toEqual({
         visite: false,
         'photos-avant': false,
@@ -1657,6 +1663,129 @@ describe('script Apps Script', () => {
       });
       expect(r.erreur).toBe('structure_inattendue');
       expect(JSON.stringify(x.classeurs['id-travaux']!.valeurs)).toBe(avant);
+    });
+  });
+  describe('pièces jointes des tâches (1.10.0)', () => {
+    const avecVente = () => charger({ ...PROPS, ID_TRAVAUX_VENTE: 'id-travaux-vente' });
+    const ID = 'tache:' + JSON.stringify(['vente', '02 Jardin', 'Jardin – tâche 1']);
+    const nomDe = (x: ReturnType<typeof charger>, id: string) => x.drive.elements.get(id)!.name;
+    const chemin = (x: ReturnType<typeof charger>, id: string): string[] => {
+      const e = x.drive.elements.get(id)!;
+      return e.parents[0] ? [...chemin(x, e.parents[0]), e.name] : [e.name];
+    };
+    const envoyer = (x: ReturnType<typeof charger>, categorie: string, nom: string, mime: string) => {
+      const taille = 2000;
+      const d = x.post({ action: 'televerserDebut', jeton: JETON, categorie, nom, mime, taille });
+      if (!d.ok) return d;
+      return x.post({
+        action: 'televerserMorceau',
+        jeton: JETON,
+        televersement: d.televersement,
+        debut: 0,
+        donnees: Buffer.from(contenu(taille)).toString('base64'),
+      });
+    };
+
+    it('liste vide sans rien créer tant qu’aucune pièce n’a été envoyée', () => {
+      const x = avecVente();
+      const r = x.post({ action: 'piecesTache', jeton: JETON, categorie: ID });
+      expect(r).toMatchObject({ ok: true, categorie: { id: ID, genre: 'dossier', fichiers: [] } });
+      expect(r.categorie.extensions).toContain('docx');
+      expect(x.drive.creations()).toBe(0);
+      expect(x.props.DOSSIER_TRAVAUX_VENTE).toBeUndefined();
+    });
+
+    it('range une pièce dans <maison>/<poste>/<tâche>, la liste, la sert et la met à la corbeille', () => {
+      const x = avecVente();
+      const fin = envoyer(x, ID, 'Devis haie.docx', '');
+      expect(fin).toMatchObject({ ok: true, termine: true, media: { nom: 'Devis haie.docx' } });
+      const e = x.drive.elements.get(fin.media.id)!;
+      expect(chemin(x, e.parents[0]!)).toEqual([
+        'Mon Drive',
+        'Maison',
+        'follhome',
+        'travaux',
+        'Maison vendue',
+        '02 Jardin',
+        'Jardin – tâche 1',
+      ]);
+      expect(e.mimeType).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      expect(x.props.DOSSIER_TRAVAUX_VENTE).toBeTruthy();
+      const liste = x.post({ action: 'piecesTache', jeton: JETON, categorie: ID });
+      expect(liste.categorie.fichiers.map((f: { id: string }) => f.id)).toEqual([fin.media.id]);
+      expect(x.get({ action: 'morceau', jeton: JETON, id: fin.media.id, debut: '0', fin: '2000' }).ok).toBe(
+        true,
+      );
+      expect(x.post({ action: 'corbeille', jeton: JETON, id: fin.media.id })).toEqual({ ok: true });
+      // Seconde pièce : même dossier, rien de recréé.
+      const avant = x.drive.creations();
+      envoyer(x, ID, 'Haie.jpg', 'image/jpeg');
+      expect(x.drive.creations()).toBe(avant);
+    });
+
+    it('utilise le dossier de la maison donné dans les propriétés', () => {
+      const x = avecVente();
+      const maison = x.drive.ajouter({
+        name: 'Maison des Saules',
+        parents: [x.drive.dossierClasseurs],
+        dossier: true,
+        mimeType: DOSSIER,
+      });
+      x.props.DOSSIER_TRAVAUX_VENTE = maison;
+      const fin = envoyer(x, ID, 'Haie.jpg', 'image/jpeg');
+      expect(chemin(x, x.drive.elements.get(fin.media.id)!.parents[0]!).slice(-3)).toEqual([
+        'Maison des Saules',
+        '02 Jardin',
+        'Jardin – tâche 1',
+      ]);
+    });
+
+    it('refuse une tâche inconnue, un format refusé et une maison inconnue', () => {
+      const x = avecVente();
+      const inconnue = 'tache:' + JSON.stringify(['vente', '02 Jardin', 'Rien']);
+      expect(envoyer(x, inconnue, 'a.jpg', 'image/jpeg').erreur).toBe('tache_inconnue');
+      expect(envoyer(x, ID, 'a.exe', '').erreur).toBe('extension_refusee');
+      expect(envoyer(x, 'tache:["ailleurs","a","b"]', 'a.jpg', 'image/jpeg').erreur).toBe(
+        'categorie_inconnue',
+      );
+      expect(x.post({ action: 'piecesTache', jeton: JETON, categorie: 'visite' }).erreur).toBe(
+        'categorie_inconnue',
+      );
+      expect(x.drive.creations()).toBe(0);
+    });
+
+    it('suit le renommage d’une tâche, son changement de poste et le renommage d’un poste', () => {
+      const x = avecVente();
+      const fin = envoyer(x, ID, 'Haie.jpg', 'image/jpeg');
+      const dossierTache = x.drive.elements.get(fin.media.id)!.parents[0]!;
+      const r = x.post({
+        action: 'modifierTravaux',
+        jeton: JETON,
+        modif: {
+          sorte: 'modifierTache',
+          maison: 'vente',
+          lot: '02 Jardin',
+          poste: 'Jardin – tâche 1',
+          nouveauLot: '03 Petites réparations',
+          nouveauPoste: 'Tailler la haie',
+        },
+      });
+      expect(r.ok).toBe(true);
+      expect(chemin(x, dossierTache).slice(-2)).toEqual(['03 Petites réparations', 'Tailler la haie']);
+      x.post({
+        action: 'modifierTravaux',
+        jeton: JETON,
+        modif: {
+          sorte: 'modifierLot',
+          maison: 'vente',
+          lot: '03 Petites réparations',
+          nouveauNom: '03 Réparations',
+        },
+      });
+      expect(nomDe(x, x.drive.elements.get(dossierTache)!.parents[0]!)).toBe('03 Réparations');
+      const nouvelId = 'tache:' + JSON.stringify(['vente', '03 Réparations', 'Tailler la haie']);
+      const liste = x.post({ action: 'piecesTache', jeton: JETON, categorie: nouvelId });
+      expect(liste.categorie.fichiers).toHaveLength(1);
     });
   });
 });

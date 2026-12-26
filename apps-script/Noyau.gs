@@ -1925,6 +1925,16 @@ var Noyau = (function(exports) {
 		"amr"
 	];
 	var EXTENSION_PDF = "pdf";
+	var EXTENSIONS_DOCUMENT = [
+		"doc",
+		"docx",
+		"xls",
+		"xlsx",
+		"odt",
+		"ods",
+		"txt",
+		"csv"
+	];
 	/** Dessin modifiable qui accompagne une image annotée. */
 	var EXTENSION_DESSIN = "dessin";
 	var CATEGORIES_MEDIAS = [
@@ -1998,7 +2008,7 @@ var Noyau = (function(exports) {
 	}
 	/** Rubrique « générique » d'un sous-dossier créé à la main ; undefined si le nom ne convient pas. */
 	function categorieGenerique(dossier) {
-		if (!dossierValide(dossier)) return void 0;
+		if (!dossierValide(dossier) || dossier.indexOf("tache:") === 0) return void 0;
 		return {
 			id: dossier,
 			nom: libelleDossier(dossier),
@@ -2067,9 +2077,62 @@ var Noyau = (function(exports) {
 	function categorie(id) {
 		return CATEGORIES_MEDIAS.find((c) => c.id === id);
 	}
-	/** Rubrique connue, ou à défaut rubrique générique du dossier de ce nom. */
+	/** Rubrique connue, pièces d'une tâche, ou à défaut rubrique générique du dossier de ce nom. */
 	function definitionCategorie(id) {
-		return categorie(id) ?? categorieGenerique(id);
+		return categorie(id) ?? categorieTache(id) ?? categorieGenerique(id);
+	}
+	var PREFIXE_TACHE = "tache:";
+	var LONGUEUR_MAX_NOM_TACHE = 300;
+	/** Identifiant de la rubrique des pièces d'une tâche. */
+	function idCategorieTache(t) {
+		return PREFIXE_TACHE + JSON.stringify([
+			t.maison,
+			t.lot,
+			t.poste
+		]);
+	}
+	var nomTacheValide = (v) => typeof v === "string" && v.trim() !== "" && v.length <= LONGUEUR_MAX_NOM_TACHE;
+	/** Tâche désignée par un identifiant de rubrique ; null si ce n'en est pas une. */
+	function lireIdTache(id) {
+		if (typeof id !== "string" || id.indexOf("tache:") !== 0) return null;
+		try {
+			const v = JSON.parse(id.slice(6));
+			if (!Array.isArray(v) || v.length !== 3) return null;
+			const [maison, lot, poste] = v;
+			if (maison !== "achat" && maison !== "vente" || !nomTacheValide(lot) || !nomTacheValide(poste)) return null;
+			return {
+				maison,
+				lot,
+				poste
+			};
+		} catch {
+			return null;
+		}
+	}
+	/** Nom de dossier Drive tiré d'un nom de poste ou de tâche (barres obliques remplacées). */
+	function nomDossierTravaux(nom) {
+		return nom.replace(/[\\/]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 200);
+	}
+	/** Rubrique des pièces d'une tâche (photos, vidéos, sons, PDF, documents). */
+	function categorieTache(id) {
+		const t = lireIdTache(id);
+		if (!t) return void 0;
+		return {
+			id,
+			nom: "Pièces jointes",
+			description: `Photos, vidéos et documents de la tâche « ${t.poste} ».`,
+			dossier: nomDossierTravaux(t.poste),
+			genre: "dossier",
+			extensions: [
+				...EXTENSIONS_PHOTO,
+				...EXTENSIONS_VIDEO,
+				...EXTENSIONS_AUDIO,
+				EXTENSION_PDF,
+				...EXTENSIONS_DOCUMENT,
+				EXTENSION_DESSIN
+			],
+			tailleMax: TAILLE_MAX_GENERIQUE
+		};
 	}
 	function extension(nom) {
 		const i = nom.lastIndexOf(".");
@@ -2096,7 +2159,15 @@ var Noyau = (function(exports) {
 		opus: "audio/ogg",
 		wav: "audio/wav",
 		amr: "audio/amr",
-		pdf: "application/pdf"
+		pdf: "application/pdf",
+		doc: "application/msword",
+		docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		xls: "application/vnd.ms-excel",
+		xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		odt: "application/vnd.oasis.opendocument.text",
+		ods: "application/vnd.oasis.opendocument.spreadsheet",
+		txt: "text/plain",
+		csv: "text/csv"
 	};
 	function mimePour(nom, mimeNavigateur = "") {
 		const ext = extension(nom);
@@ -2858,6 +2929,7 @@ var Noyau = (function(exports) {
 	exports.ONGLET_CHARGES = ONGLET_CHARGES;
 	exports.ONGLET_JALONS = ONGLET_JALONS;
 	exports.ONGLET_SYNTHESE = ONGLET_SYNTHESE;
+	exports.PREFIXE_TACHE = PREFIXE_TACHE;
 	exports.REGLES_RAPPEL_DEFAUT = REGLES_RAPPEL_DEFAUT;
 	exports.SCHEMAS = SCHEMAS;
 	exports.SORTES_MODIF = SORTES_MODIF;
@@ -2882,6 +2954,7 @@ var Noyau = (function(exports) {
 	exports.calculerEcheance = calculerEcheance;
 	exports.categorie = categorie;
 	exports.categorieGenerique = categorieGenerique;
+	exports.categorieTache = categorieTache;
 	exports.cleNotesValide = cleNotesValide;
 	exports.colonneLibelles = colonneLibelles;
 	exports.commencePar = commencePar;
@@ -2933,6 +3006,7 @@ var Noyau = (function(exports) {
 	exports.genreLot = genreLot;
 	exports.genreValeur = genreValeur;
 	exports.groupeRappel = groupeRappel;
+	exports.idCategorieTache = idCategorieTache;
 	exports.jourDuMedia = jourDuMedia;
 	exports.jourSemaine = jourSemaine;
 	exports.joursFeries = joursFeries;
@@ -2942,6 +3016,7 @@ var Noyau = (function(exports) {
 	exports.ligneTache = ligneTache;
 	exports.lignesTachesDuLot = lignesTachesDuLot;
 	exports.lireBlocLibelleValeur = lireBlocLibelleValeur;
+	exports.lireIdTache = lireIdTache;
 	exports.lireMetiers = lireMetiers;
 	exports.lireReperes = lireReperes;
 	exports.lireTableau = lireTableau;
@@ -2956,6 +3031,7 @@ var Noyau = (function(exports) {
 	exports.nomAnnotee = nomAnnotee;
 	exports.nomDepuisTitre = nomDepuisTitre;
 	exports.nomDessin = nomDessin;
+	exports.nomDossierTravaux = nomDossierTravaux;
 	exports.nomFerie = nomFerie;
 	exports.nomMaison = nomMaison;
 	exports.nomPropre = nomPropre;

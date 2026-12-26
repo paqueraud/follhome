@@ -8,6 +8,7 @@
  *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur[, maison]} → écrit un champ autorisé
  *   POST {action:"ajouterTravaux", jeton, ajout} → ajoute un poste ou une tâche (version 1.8.0,
  *        règles dans src/noyau/ajoutTravaux.ts)
+ *   POST {action:"piecesTache", jeton, categorie} → photos et documents d'une tâche (version 1.10.0)
  *   POST {action:"modifierTravaux", jeton, modif} → renomme, change de poste ou supprime une tâche,
  *        renomme ou supprime un poste (version 1.9.0, règles dans src/noyau/modifTravaux.ts)
  *   Photos et maquettes 3D (version 1.4.0, contrat dans src/noyau/medias.ts) :
@@ -16,14 +17,15 @@
  *
  * Tout ce qui est privé est dans les propriétés du script (Paramètres du projet →
  * Propriétés du script), jamais dans ce fichier : JETON, ID_PRINCIPAL, ID_TRAVAUX, ID_TRAVAUX_VENTE,
- * DESTINATAIRES, URL_APPLICATION, BLOQUER_REVENUS, AGENDA_ID. Les identifiants des
+ * DESTINATAIRES, URL_APPLICATION, BLOQUER_REVENUS, AGENDA_ID, DOSSIER_TRAVAUX_ACHAT,
+ * DOSSIER_TRAVAUX_VENTE (dossiers des pièces jointes des tâches, créés au besoin). Les identifiants des
  * dossiers de médias (DOSSIER_MEDIAS_…) y sont mémorisés automatiquement.
  *
  * La logique de lecture (repérage des tableaux, filtres de confidentialité, urgences)
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.9.0';
+var VERSION_SCRIPT = '1.10.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -62,6 +64,7 @@ function doPost(e) {
     if (corps.action === 'televerserMorceau') return televerserMorceau_(corps);
     if (corps.action === 'corbeille') return corbeille_(corps);
     if (corps.action === 'notes') return notes_(corps);
+    if (corps.action === 'piecesTache') return piecesTache_(corps);
     throw erreur_('action_inconnue');
   });
 }
@@ -693,6 +696,7 @@ function modifierTravaux_(corps) {
       }
       SpreadsheetApp.flush();
       viderCache_();
+      if (d.sorte === 'modifierTache') suivreDossiersTravaux_(d);
       return { ok: true, ligne: n };
     }
 
@@ -739,6 +743,7 @@ function modifierTravaux_(corps) {
     }
     SpreadsheetApp.flush();
     viderCache_();
+    suivreDossiersTravaux_(d);
     return { ok: true, tachesRenommees: lignesDetail.length };
   } finally {
     verrou.releaseLock();
@@ -1167,7 +1172,9 @@ function fichierAutorise_(id, champsEnPlus) {
   var categorie =
     Noyau.CATEGORIES_MEDIAS.filter(function (c) {
       return parents.indexOf(ids[c.id]) >= 0;
-    })[0] || rubriqueGeneriqueDe_(parents);
+    })[0] ||
+    rubriqueGeneriqueDe_(parents) ||
+    rubriqueTacheDe_(parents);
   if (f.mimeType === MIME_DOSSIER || !categorie || !estAccepte_(categorie, f.name)) {
     throw erreur_('fichier_interdit');
   }
@@ -1242,9 +1249,17 @@ function televerserDebut_(corps) {
     typeof corps.mime === 'string' ? corps.mime : '',
   );
   if (!v.ok) throw erreur_(v.erreur);
-  var rubrique = rubriquesMedias_().filter(function (x) {
-    return x.categorie.id === corps.categorie;
-  })[0];
+  var tache = Noyau.lireIdTache(corps.categorie);
+  var rubrique;
+  if (tache) {
+    // Pièce jointe d'une tâche : la tâche doit exister dans le classeur de sa maison.
+    verifierTache_(tache);
+    rubrique = { dossierId: dossierTache_(tache, true).getId() };
+  } else {
+    rubrique = rubriquesMedias_().filter(function (x) {
+      return x.categorie.id === corps.categorie;
+    })[0];
+  }
   // Rubrique générique dont le dossier n'existe pas (ou plus) dans follhome/medias.
   if (!rubrique || !rubrique.dossierId) throw erreur_('categorie_inconnue');
   var r = drive_(
@@ -1322,6 +1337,156 @@ function corbeille_(corps) {
   });
   controlerReponse_(r);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Pièces jointes des tâches de travaux : <dossier de la maison>/<poste>/<tâche>
+// ---------------------------------------------------------------------------
+// Le dossier de chaque maison est dans la propriété DOSSIER_TRAVAUX_ACHAT ou DOSSIER_TRAVAUX_VENTE ;
+// sans elle, il est créé sous follhome/travaux au premier envoi et mémorisé. Un fichier n'est
+// servi que s'il est rangé dans un dossier de tâche d'un de ces deux dossiers.
+
+var CLES_DOSSIER_TRAVAUX = { achat: 'DOSSIER_TRAVAUX_ACHAT', vente: 'DOSSIER_TRAVAUX_VENTE' };
+var NOMS_DOSSIER_TRAVAUX = { achat: 'Maison achetée', vente: 'Maison vendue' };
+
+/** Dossier des pièces d'une maison ; créé (et mémorisé) si `creer`, sinon null s'il manque. */
+function dossierTravauxMaison_(maison, creer) {
+  var cle = CLES_DOSSIER_TRAVAUX[maison];
+  if (!cle) throw erreur_('maison_invalide');
+  var d = ouvrirDossier_(propriete_(cle));
+  if (d || !creer) return d;
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    d = ouvrirDossier_(propriete_(cle)); // relu sous verrou
+    if (!d) {
+      d = sousDossier_(
+        sousDossier_(sousDossier_(dossierClasseurs_(), Noyau.DOSSIER_APPLICATION), 'travaux'),
+        NOMS_DOSSIER_TRAVAUX[maison],
+      );
+      PropertiesService.getScriptProperties().setProperty(cle, d.getId());
+    }
+    return d;
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Sous-dossier `nom` de `parent` (hors corbeille), ou null. */
+function trouverSousDossier_(parent, nom) {
+  if (!parent) return null;
+  var it = parent.getFoldersByName(nom);
+  while (it.hasNext()) {
+    var d = it.next();
+    if (!d.isTrashed()) return d;
+  }
+  return null;
+}
+
+/** Dossier d'une tâche ({ maison, lot, poste }) ; créé si `creer`, sinon null s'il manque. */
+function dossierTache_(t, creer) {
+  var maison = dossierTravauxMaison_(t.maison, creer);
+  if (!maison) return null;
+  var nomLot = Noyau.nomDossierTravaux(t.lot);
+  var nomTache = Noyau.nomDossierTravaux(t.poste);
+  if (creer) return sousDossier_(sousDossier_(maison, nomLot), nomTache);
+  return trouverSousDossier_(trouverSousDossier_(maison, nomLot), nomTache);
+}
+
+/** La tâche existe-t-elle dans le classeur des travaux de sa maison ? Sinon : tache_inconnue. */
+function verifierTache_(t) {
+  var classeur = classeurTravaux_(t.maison);
+  if (!classeur) throw erreur_('classeur_non_configure');
+  var contexte = Noyau.contexteAjoutTravaux(lireClasseur_(classeur, false));
+  var cle = Noyau.normaliser(t.lot) + '|' + Noyau.normaliser(t.poste);
+  if (!contexte.taches.has(cle)) throw erreur_('tache_inconnue');
+}
+
+/** Pièces jointes d'une tâche : définition de la rubrique et fichiers (aucun dossier n'est créé). */
+function piecesTache_(corps) {
+  var t = Noyau.lireIdTache(corps.categorie);
+  if (!t) throw erreur_('categorie_inconnue');
+  var c = Noyau.categorieTache(corps.categorie);
+  var dossier = dossierTache_(t, false);
+  var fichiers = dossier
+    ? listerDossier_(dossier.getId())
+        .filter(function (f) {
+          return f.mimeType !== MIME_DOSSIER && estAccepte_(c, f.name);
+        })
+        .map(versMedia_)
+    : [];
+  return {
+    ok: true,
+    categorie: {
+      id: c.id,
+      nom: c.nom,
+      description: c.description,
+      dossier: c.dossier,
+      genre: c.genre,
+      extensions: c.extensions,
+      tailleMax: c.tailleMax,
+      fichiers: fichiers,
+    },
+  };
+}
+
+/** Métadonnées Drive d'un dossier (null si ce n'est pas un dossier actif). */
+function dossierDrive_(id) {
+  if (typeof id !== 'string' || !MOTIF_ID_DRIVE.test(id)) return null;
+  var r = drive_(
+    'get',
+    API_DRIVE + 'files/' + id + '?fields=' + encodeURIComponent('id,name,mimeType,parents,trashed'),
+  );
+  if (r.getResponseCode() !== 200) return null;
+  var d = JSON.parse(r.getContentText());
+  return d.mimeType === MIME_DOSSIER && !d.trashed ? d : null;
+}
+
+/** Rubrique des pièces si l'un des parents est un dossier de tâche (maison / poste / tâche). */
+function rubriqueTacheDe_(parents) {
+  var maisons = [propriete_('DOSSIER_TRAVAUX_ACHAT'), propriete_('DOSSIER_TRAVAUX_VENTE')].filter(String);
+  if (!maisons.length) return null;
+  for (var i = 0; i < parents.length; i++) {
+    var tache = dossierDrive_(parents[i]);
+    if (!tache) continue;
+    var lots = tache.parents || [];
+    for (var j = 0; j < lots.length; j++) {
+      var lot = dossierDrive_(lots[j]);
+      if (!lot) continue;
+      var dans = (lot.parents || []).some(function (p) {
+        return maisons.indexOf(p) >= 0;
+      });
+      if (dans)
+        return Noyau.categorieTache(
+          Noyau.idCategorieTache({ maison: 'achat', lot: lot.name, poste: tache.name }),
+        );
+    }
+  }
+  return null;
+}
+
+/**
+ * Suit dans Drive le renommage ou le déplacement d'une tâche ou d'un poste (dossiers des pièces).
+ * Sans effet si le dossier n'existe pas ; une erreur ici n'annule pas la modification du classeur.
+ */
+function suivreDossiersTravaux_(d) {
+  try {
+    var maison = dossierTravauxMaison_(d.maison, false);
+    if (!maison) return;
+    if (d.sorte === 'modifierLot') {
+      var lot = trouverSousDossier_(maison, Noyau.nomDossierTravaux(d.lot));
+      if (lot) lot.setName(Noyau.nomDossierTravaux(d.nouveauNom));
+    } else if (d.sorte === 'modifierTache') {
+      var dossier = dossierTache_({ maison: d.maison, lot: d.lot, poste: d.poste }, false);
+      if (!dossier) return;
+      if (Noyau.nomDossierTravaux(d.nouveauLot) !== Noyau.nomDossierTravaux(d.lot))
+        dossier.moveTo(sousDossier_(maison, Noyau.nomDossierTravaux(d.nouveauLot)));
+      dossier.setName(Noyau.nomDossierTravaux(d.nouveauPoste));
+    }
+    // Suppression : les pièces restent dans Drive (rien n'est mis à la corbeille).
+  } catch (x) {
+    // dossiers facultatifs
+  }
 }
 
 /** Rubrique « medias » du diagnostic : dossiers trouvés et nombre de fichiers, sans identifiant. */
@@ -1435,6 +1600,8 @@ function diagnostic_() {
       ID_PRINCIPAL: !!propriete_('ID_PRINCIPAL'),
       ID_TRAVAUX: !!propriete_('ID_TRAVAUX'),
       ID_TRAVAUX_VENTE: !!propriete_('ID_TRAVAUX_VENTE'),
+      DOSSIER_TRAVAUX_ACHAT: !!propriete_('DOSSIER_TRAVAUX_ACHAT'),
+      DOSSIER_TRAVAUX_VENTE: !!propriete_('DOSSIER_TRAVAUX_VENTE'),
       DESTINATAIRES: !!propriete_('DESTINATAIRES'),
       URL_APPLICATION: !!propriete_('URL_APPLICATION'),
       BLOQUER_REVENUS: propriete_('BLOQUER_REVENUS').toLowerCase() === 'true',

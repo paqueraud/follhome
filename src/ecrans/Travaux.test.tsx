@@ -4,6 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { reinitialiserEcritures } from '../data/ecritures.ts';
+import { reinitialiserEnvois, useEnvoisMedias } from '../data/envois.ts';
+import { reinitialiserMediasDemo } from '../data/medias.ts';
 import { enregistrerReglages, REGLAGES_VIDES } from '../data/reglages.ts';
 import { aujourdhuiParis } from '../data/temps.ts';
 import { FichePoste, ListeTravaux } from './Travaux.tsx';
@@ -215,6 +217,8 @@ describe('fiche d’un poste (script)', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_u: string, o?: RequestInit) => {
+        if (o?.method === 'POST' && String(o.body).includes('"piecesTache"'))
+          return new Response(JSON.stringify({ ok: true, categorie: { id: 'x', fichiers: [] } }));
         if (o?.method === 'POST') {
           posts.push(JSON.parse(String(o.body)) as Record<string, unknown>);
           return new Response(JSON.stringify({ ok: true, ligne: 2, valeurs: { devis: 2500 } }));
@@ -249,6 +253,8 @@ describe('fiche d’un poste (script)', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_u: string, o?: RequestInit) => {
+        if (o?.method === 'POST' && String(o.body).includes('"piecesTache"'))
+          return new Response(JSON.stringify({ ok: true, categorie: { id: 'x', fichiers: [] } }));
         if (o?.method === 'POST') {
           posts.push(JSON.parse(String(o.body)) as Record<string, unknown>);
           return new Response(JSON.stringify({ ok: true, ligne: 5 }));
@@ -335,6 +341,8 @@ describe('modification et suppression (démonstration)', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (_u: string, o?: RequestInit) => {
+        if (o?.method === 'POST' && String(o.body).includes('"piecesTache"'))
+          return new Response(JSON.stringify({ ok: true, categorie: { id: 'x', fichiers: [] } }));
         if (o?.method === 'POST') {
           posts.push(JSON.parse(String(o.body)) as Record<string, unknown>);
           return new Response(JSON.stringify({ ok: true, ligne: 2 }));
@@ -352,5 +360,61 @@ describe('modification et suppression (démonstration)', () => {
       jeton: 'j',
       modif: { sorte: 'supprimerTache', maison: 'achat', lot: LOT, poste: POSTE },
     });
+  });
+});
+
+function FileEnvois() {
+  useEnvoisMedias();
+  return null;
+}
+
+describe('pièces jointes d’une tâche (démonstration)', () => {
+  beforeEach(async () => {
+    reinitialiserMediasDemo();
+    await reinitialiserEnvois();
+  });
+
+  it('ajoute un document à la tâche et l’affiche dans sa fiche', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={[FICHE]}>
+          <FileEnvois />
+          <Routes>
+            <Route path="/travaux/poste" element={<FichePoste />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const carte = await screen.findByRole('region', { name: 'Photos, vidéos et documents' });
+    expect(await within(carte).findByText('Aucune pièce jointe pour l’instant.')).toBeInTheDocument();
+    // Le statut est la première carte, juste sous le titre.
+    const titre = screen.getByRole('heading', { name: POSTE });
+    const statut = screen.getByRole('group', { name: 'Statut' });
+    expect(titre.compareDocumentPosition(statut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      statut.compareDocumentPosition(screen.getByRole('heading', { name: 'Chiffrage' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.change(within(carte).getByTestId('choisir-fichiers'), {
+      target: { files: [new File(['devis'], 'Devis entreprise.docx', { type: '' })] },
+    });
+    // D'abord gardé sur l'appareil (« à envoyer »), puis envoyé (démonstration : Drive en mémoire).
+    const region = () => screen.getByRole('region', { name: 'Photos, vidéos et documents' });
+    await waitFor(
+      () => {
+        expect(within(region()).getByRole('link', { name: 'Devis entreprise.docx' })).toHaveAttribute(
+          'href',
+          expect.stringContaining('/medias/tache%3A'),
+        );
+        expect(within(region()).queryByText('à envoyer')).toBeNull();
+        expect(within(region()).queryByText('Aucune pièce jointe pour l’instant.')).toBeNull();
+      },
+      { timeout: 4000 },
+    );
+    fireEvent.change(within(region()).getByTestId('choisir-fichiers'), {
+      target: { files: [new File(['x'], 'plan.dwg', { type: '' })] },
+    });
+    expect(await within(region()).findByRole('alert')).toHaveTextContent('plan.dwg : Format refusé');
   });
 });

@@ -22,6 +22,7 @@ import {
 import { usePleinEcran } from '../composants/pleinEcran.ts';
 import { useModeDemo } from '../data/donnees.ts';
 import { BoutonDessiner } from './DessinMedia.tsx';
+import { cheminPoste } from './travaux-chemins.ts';
 import {
   abandonner,
   ajouterEnvoi,
@@ -42,11 +43,14 @@ import {
   urlFichier,
   urlVignette,
   useMedias,
+  usePiecesTache,
   useRubriques,
 } from '../data/medias.ts';
 import {
+  categorieTache,
   estPanorama,
   extension,
+  lireIdTache,
   jourDuMedia,
   nature,
   nomDessin,
@@ -127,7 +131,13 @@ function renommer(f: File, prefixe: string, suffixe = ''): File {
 // Liste d'une rubrique : fichiers de Drive + envois en attente sur l'appareil
 
 function useListeRubrique(cat: IdCategorie) {
-  const q = useMedias();
+  // Pièces d'une tâche : liste propre à la tâche ; sinon, rubrique de la liste générale.
+  const estTache = lireIdTache(cat) !== null;
+  const general = useMedias();
+  const pieces = usePiecesTache(cat, estTache);
+  const q = estTache
+    ? { ...pieces, data: pieces.data ? { ok: true as const, categories: [pieces.data] } : undefined }
+    : general;
   const { envois } = useEnvois();
   const serveur = q.data?.categories.find((x) => x.id === cat);
   const { fichiers: locaux, masques } = enAttentePour(envois, cat);
@@ -160,7 +170,13 @@ function Vignette({ m, className = '' }: { m: Media; className?: string }) {
     enabled: n === 'photo' || ((n === 'video' || n === 'pdf') && !estLocal(m)),
   });
   const Icone =
-    n === 'video' ? IconeVideo : n === 'audio' ? IconeMicro : n === 'pdf' ? IconeDocument : IconePhoto;
+    n === 'video'
+      ? IconeVideo
+      : n === 'audio'
+        ? IconeMicro
+        : n === 'pdf' || n === 'autre'
+          ? IconeDocument
+          : IconePhoto;
   return (
     <div className="relative" role="img" aria-label={m.nom}>
       {q.data ? (
@@ -179,9 +195,9 @@ function Vignette({ m, className = '' }: { m: Media; className?: string }) {
           ▶{m.duree ? ` ${duree(m.duree)}` : ''}
         </span>
       )}
-      {n === 'pdf' && (
-        <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white">
-          PDF
+      {(n === 'pdf' || n === 'autre') && (
+        <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] font-medium text-white uppercase">
+          {n === 'pdf' ? 'PDF' : extension(m.nom) || 'fichier'}
         </span>
       )}
       {estPanorama(m) && (
@@ -1032,6 +1048,37 @@ function DocumentPdf({ m }: { m: Media }) {
   );
 }
 
+/** Document bureautique (Word, Excel, texte…) : téléchargé, puis ouvert par le téléphone. */
+function DocumentAutre({ m }: { m: Media }) {
+  const { q, part } = useFichier(m);
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-slate-100 p-6 text-center dark:bg-slate-800">
+      <IconeDocument className="text-5xl text-teal-700 dark:text-teal-300" />
+      <p className="font-semibold break-words">{m.nom}</p>
+      {q.isError ? (
+        <Erreur message={`Document indisponible : ${q.error.message}`} />
+      ) : !q.data ? (
+        <div className="w-full max-w-xs space-y-2">
+          <p className="text-sm">Téléchargement… {Math.round(part * 100)} %</p>
+          <BarreProgression part={part} libelle="Téléchargement du document" />
+        </div>
+      ) : (
+        <a
+          href={q.data}
+          download={m.nom}
+          className="flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-semibold text-white dark:bg-teal-400 dark:text-slate-950"
+        >
+          <IconeDocument className="text-lg" />
+          Ouvrir le document
+        </a>
+      )}
+      <p className="text-xs text-slate-600 dark:text-slate-400">
+        {taille(m.taille)} · gardé ensuite sur l’appareil
+      </p>
+    </div>
+  );
+}
+
 function Maquette({ m }: { m: Media }) {
   const [part, setPart] = useState(0);
   const q = useQuery({
@@ -1075,7 +1122,8 @@ export function FicheMedia() {
   if (!c) return <Erreur message="Rubrique inconnue." />;
   if (!visibles)
     return q.isPending && !q.error ? <Chargement /> : <Erreur message={q.error?.message ?? ''} />;
-  const retour = `/medias?c=${encodeURIComponent(c.id)}`;
+  const tache = lireIdTache(c.id);
+  const retour = tache ? cheminPoste(tache, tache.maison) : `/medias?c=${encodeURIComponent(c.id)}`;
   if (!m) {
     // Envoi abouti pendant qu'on regardait le média local : on suit celui de Drive.
     const remplacant = id ? remplacantDe(id) : undefined;
@@ -1107,7 +1155,7 @@ export function FicheMedia() {
           to={retour}
           className="inline-flex min-h-11 items-center text-sm font-medium text-teal-800 dark:text-teal-300"
         >
-          ‹ {c.nom}
+          ‹ {tache ? tache.poste : c.nom}
         </Link>
         <span className="text-sm text-slate-600 tabular-nums dark:text-slate-400">
           {i + 1} / {liste.length}
@@ -1119,6 +1167,8 @@ export function FicheMedia() {
         <Son m={m} />
       ) : n === 'pdf' ? (
         <DocumentPdf m={m} />
+      ) : n === 'autre' ? (
+        <DocumentAutre m={m} />
       ) : n === 'video' ? (
         cadre('Vidéo', false, (plein) => <Video m={m} plein={plein} />)
       ) : estPanorama(m) ? (
@@ -1166,5 +1216,70 @@ export function FicheMedia() {
         </div>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pièces jointes d'une tâche de travaux (carte de la fiche d'une tâche)
+
+export function PiecesTache({ cat }: { cat: IdCategorie }) {
+  const c = categorieTache(cat);
+  const { q, visibles, rubriqueInconnue } = useListeRubrique(cat);
+  const [refus, setRefus] = useState<string[]>([]);
+  if (!c) return null;
+  const reduire = localStorage.getItem(CLE_REDUIRE) !== 'non';
+
+  const envoyer = async (fichiers: File[], prise: Prise) => {
+    const erreurs: string[] = [];
+    for (const f of fichiers) {
+      try {
+        const pret = await preparer(c, f, prise, reduire);
+        const v = validerFichier(c.id, pret.name, pret.size, pret.type, c);
+        if (!v.ok) {
+          erreurs.push(`${f.name} : ${messageCode(v.erreur)}`);
+          continue;
+        }
+        await ajouterEnvoi(c.id, pret);
+      } catch (e) {
+        erreurs.push(`${f.name} : ${messageEnvoi(e)}`);
+      }
+    }
+    setRefus(erreurs);
+  };
+
+  return (
+    <section
+      aria-label="Photos, vidéos et documents"
+      className="rounded-2xl bg-white p-4 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
+    >
+      <h2 className="mb-1 font-semibold">Photos, vidéos et documents</h2>
+      <p className="mb-3 text-xs text-slate-600 dark:text-slate-400">
+        Rangés dans Google Drive, dans le dossier de cette tâche.
+      </p>
+      <BoutonsAjout c={c} onFichiers={(f, prise) => void envoyer(f, prise)} />
+      {refus.map((r) => (
+        <p key={r} role="alert" className="mt-2 text-sm font-medium text-red-700 dark:text-red-300">
+          {r}
+        </p>
+      ))}
+      <SuiviEnvois cat={c.id} />
+      <div className="mt-3">
+        {!visibles ? (
+          q.isPending && !q.error ? (
+            <Chargement />
+          ) : (
+            <p className="text-sm text-amber-900 dark:text-amber-100">
+              {rubriqueInconnue || q.error
+                ? `Pièces indisponibles : ${q.error?.message ?? ''} Si le message parle de version, recopiez Code.gs et Noyau.gs (1.10.0) puis redéployez.`
+                : ''}
+            </p>
+          )
+        ) : visibles.length === 0 ? (
+          <p className="text-sm text-slate-600 dark:text-slate-400">Aucune pièce jointe pour l’instant.</p>
+        ) : (
+          <Grille c={c} fichiers={visibles} />
+        )}
+      </div>
+    </section>
   );
 }

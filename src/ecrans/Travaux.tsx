@@ -13,6 +13,8 @@ import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
 import { cellule, date, euros, pourcent } from '../composants/format.ts';
 import { useContexteModifTravaux, useModele } from '../data/donnees.ts';
 import { GestionTache } from './ModifTravaux.tsx';
+import { PiecesTache } from './Medias.tsx';
+import { idCategorieTache } from '../noyau/medias.ts';
 import { useEcrire } from '../data/ecritures.ts';
 import { STATUTS_TRAVAUX, type Cellule, type StatutTravaux } from '../noyau/cellules.ts';
 import { normaliser } from '../noyau/libelles.ts';
@@ -1052,6 +1054,8 @@ export function FichePoste() {
           )}
         />
       </Carte>
+
+      <PiecesTache cat={idCategorieTache({ maison, lot: p.lot, poste: p.poste })} />
 
       <GestionTache key={`${p.lot}|${p.poste}`} p={p} maison={maison} contexte={contexteModif.data ?? null} />
     </div>

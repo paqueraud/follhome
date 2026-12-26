@@ -23,6 +23,13 @@
 //   POST {action:'televerserDebut', categorie, nom, mime, taille}      → { ok, televersement }
 //   POST {action:'televerserMorceau', televersement, debut, donnees}   → { ok, recu } puis { ok, termine, media }
 //   POST {action:'corbeille', id}                                      → { ok }
+//   POST {action:'piecesTache', categorie}                             → { ok, categorie: CategorieAvecFichiers }
+//
+// Pièces jointes d'une tâche de travaux (version 1.10.0) : une rubrique par tâche, d'identifiant
+// « tache:["achat","05 Cuisine","Pose de l'évier"] » (voir idCategorieTache), rangée dans
+//   <dossier de la maison>/<poste>/<tâche>
+// où le dossier de la maison est celui des propriétés DOSSIER_TRAVAUX_ACHAT et DOSSIER_TRAVAUX_VENTE
+// (créé au besoin sous follhome/travaux). Photos, vidéos, sons, PDF et documents bureautiques.
 // Le script refuse tout identifiant de fichier qui n'est pas dans un des dossiers ci-dessus.
 
 /** Identifiant d'une rubrique : celui d'une rubrique connue, ou le nom du dossier Drive. */
@@ -57,6 +64,7 @@ const EXTENSIONS_PHOTO = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 const EXTENSIONS_VIDEO = ['mp4', 'mov', 'm4v', 'webm', '3gp'];
 const EXTENSIONS_AUDIO = ['m4a', 'mp3', 'aac', 'ogg', 'oga', 'opus', 'wav', 'amr'];
 const EXTENSION_PDF = 'pdf';
+const EXTENSIONS_DOCUMENT = ['doc', 'docx', 'xls', 'xlsx', 'odt', 'ods', 'txt', 'csv'];
 /** Dessin modifiable qui accompagne une image annotée. */
 export const EXTENSION_DESSIN = 'dessin';
 
@@ -131,7 +139,8 @@ export function libelleDossier(dossier: string): string {
 
 /** Rubrique « générique » d'un sous-dossier créé à la main ; undefined si le nom ne convient pas. */
 export function categorieGenerique(dossier: unknown): CategorieMedia | undefined {
-  if (!dossierValide(dossier)) return undefined;
+  // « tache:… » désigne les pièces d'une tâche, jamais un dossier de follhome/medias.
+  if (!dossierValide(dossier) || dossier.indexOf(PREFIXE_TACHE) === 0) return undefined;
   return {
     id: dossier,
     nom: libelleDossier(dossier),
@@ -249,9 +258,76 @@ export function categorie(id: unknown): CategorieMedia | undefined {
   return CATEGORIES_MEDIAS.find((c) => c.id === id);
 }
 
-/** Rubrique connue, ou à défaut rubrique générique du dossier de ce nom. */
+/** Rubrique connue, pièces d'une tâche, ou à défaut rubrique générique du dossier de ce nom. */
 export function definitionCategorie(id: unknown): CategorieMedia | undefined {
-  return categorie(id) ?? categorieGenerique(id);
+  return categorie(id) ?? categorieTache(id) ?? categorieGenerique(id);
+}
+
+// --- Pièces jointes d'une tâche de travaux ---------------------------------------------
+
+export const PREFIXE_TACHE = 'tache:';
+const LONGUEUR_MAX_NOM_TACHE = 300;
+
+export interface RefTache {
+  maison: 'achat' | 'vente';
+  /** Poste (lot) du classeur. */
+  lot: string;
+  /** Libellé de la tâche. */
+  poste: string;
+}
+
+/** Identifiant de la rubrique des pièces d'une tâche. */
+export function idCategorieTache(t: RefTache): IdCategorie {
+  return PREFIXE_TACHE + JSON.stringify([t.maison, t.lot, t.poste]);
+}
+
+const nomTacheValide = (v: unknown): v is string =>
+  typeof v === 'string' && v.trim() !== '' && v.length <= LONGUEUR_MAX_NOM_TACHE;
+
+/** Tâche désignée par un identifiant de rubrique ; null si ce n'en est pas une. */
+export function lireIdTache(id: unknown): RefTache | null {
+  if (typeof id !== 'string' || id.indexOf(PREFIXE_TACHE) !== 0) return null;
+  try {
+    const v: unknown = JSON.parse(id.slice(PREFIXE_TACHE.length));
+    if (!Array.isArray(v) || v.length !== 3) return null;
+    const [maison, lot, poste] = v as unknown[];
+    if ((maison !== 'achat' && maison !== 'vente') || !nomTacheValide(lot) || !nomTacheValide(poste))
+      return null;
+    return { maison, lot, poste };
+  } catch {
+    return null;
+  }
+}
+
+/** Nom de dossier Drive tiré d'un nom de poste ou de tâche (barres obliques remplacées). */
+export function nomDossierTravaux(nom: string): string {
+  return nom
+    .replace(/[\\/]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+/** Rubrique des pièces d'une tâche (photos, vidéos, sons, PDF, documents). */
+export function categorieTache(id: unknown): CategorieMedia | undefined {
+  const t = lireIdTache(id);
+  if (!t) return undefined;
+  return {
+    id: id as string,
+    nom: 'Pièces jointes',
+    description: `Photos, vidéos et documents de la tâche « ${t.poste} ».`,
+    dossier: nomDossierTravaux(t.poste),
+    genre: 'dossier',
+    extensions: [
+      ...EXTENSIONS_PHOTO,
+      ...EXTENSIONS_VIDEO,
+      ...EXTENSIONS_AUDIO,
+      EXTENSION_PDF,
+      ...EXTENSIONS_DOCUMENT,
+      EXTENSION_DESSIN,
+    ],
+    tailleMax: TAILLE_MAX_GENERIQUE,
+  };
 }
 
 export function extension(nom: string): string {
@@ -281,6 +357,14 @@ const MIMES: Record<string, string> = {
   wav: 'audio/wav',
   amr: 'audio/amr',
   pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  txt: 'text/plain',
+  csv: 'text/csv',
 };
 
 export function mimePour(nom: string, mimeNavigateur = ''): string {
