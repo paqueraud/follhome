@@ -4,10 +4,19 @@
 // Vocabulaire : un « poste » de l'application est un lot du classeur, une « tâche » est une ligne
 // de « Détail » (colonne « Poste » du classeur).
 import { valeurSelonLibelle } from '../noyau/genres.ts';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useId, useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useNavigationType, useSearchParams } from 'react-router-dom';
 import type { Maison } from '../noyau/schemas.ts';
-import { cheminListe, cheminPoste, maisonDeLAdresse, TAUX_TVA, travauxDe } from './travaux-chemins.ts';
+import {
+  cheminListe,
+  cheminPoste,
+  etatCase,
+  maisonDeLAdresse,
+  statutSuivant,
+  TAUX_TVA,
+  travauxDe,
+  type EtatCase,
+} from './travaux-chemins.ts';
 import { BarreProgression, Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
 import { cellule, date, euros, pourcent } from '../composants/format.ts';
@@ -23,36 +32,6 @@ import type { LotTravaux, Poste, TravauxMaison } from '../noyau/modele.ts';
 
 // ---------------------------------------------------------------------------
 // Petites briques
-
-const STYLE_STATUT_TRAVAUX: Record<StatutTravaux, string> = {
-  'À chiffrer': 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-200',
-  'Devis demandé': 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200',
-  'Devis signé': 'bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200',
-  'En cours': 'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200',
-  Terminé: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200',
-  Abandonné: 'bg-slate-100 text-slate-500 line-through dark:bg-slate-800 dark:text-slate-400',
-};
-
-function PastilleStatutTravaux({ statut, brut }: { statut: StatutTravaux | null; brut: string | null }) {
-  if (!statut) {
-    return brut ? (
-      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
-        {brut} (statut inconnu)
-      </span>
-    ) : (
-      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-        Sans statut
-      </span>
-    );
-  }
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${STYLE_STATUT_TRAVAUX[statut]}`}
-    >
-      {statut}
-    </span>
-  );
-}
 
 /** Montant avec centimes seulement s'il en a. */
 function eurosExact(n: number | null): string {
@@ -274,6 +253,128 @@ function VenteNonConfiguree() {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Case d'avancement d'une tâche : vide (pas commencée), orange (en cours), verte (terminée).
+
+const CLE_AVANT = 'follhome:travaux:statut-avant:';
+const cleTache = (maison: Maison, p: Poste) =>
+  `${CLE_AVANT}${maison}|${normaliser(p.lot)}|${normaliser(p.poste)}`;
+
+const LIBELLE_CASE: Record<EtatCase, string> = {
+  vide: 'pas commencée',
+  encours: 'en cours',
+  fait: 'terminée',
+  abandon: 'abandonnée',
+};
+
+function CaseTache({ p, maison }: { p: Poste; maison: Maison }) {
+  const ecrire = useEcrire();
+  const [erreur, setErreur] = useState<string | null>(null);
+  const e = etatCase(p.statut);
+  const suivant = () => {
+    const cle = cleTache(maison, p);
+    let avant: string | null = null;
+    try {
+      avant = localStorage.getItem(cle);
+      if (e === 'vide' && p.statut) localStorage.setItem(cle, p.statut);
+    } catch {
+      // stockage indisponible : retour à « À chiffrer »
+    }
+    const demande = {
+      tableau: 'detail' as const,
+      cle: { lot: p.lot, poste: p.poste },
+      libelle: p.poste,
+      colonne: 'statut' as const,
+      valeur: statutSuivant(p.statut, avant),
+      ...(maison === 'vente' ? { maison } : {}),
+    };
+    const v = validerEcriture(demande);
+    if (!v.ok) {
+      setErreur(MESSAGES_VALIDATION[v.erreur] ?? 'Valeur refusée.');
+      return;
+    }
+    setErreur(null);
+    ecrire({ ...demande, valeur: v.valeur });
+  };
+  const apparence: Record<EtatCase, string> = {
+    vide: 'border-slate-400 bg-transparent dark:border-slate-500',
+    encours: 'border-orange-500 bg-orange-500 text-white',
+    fait: 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500',
+    abandon:
+      'border-slate-400 bg-slate-300 text-slate-600 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-300',
+  };
+  return (
+    <>
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={e === 'fait' ? true : e === 'encours' ? 'mixed' : false}
+        aria-label={`« ${p.poste} » : ${LIBELLE_CASE[e]}`}
+        onClick={suivant}
+        className="flex size-12 shrink-0 items-center justify-center"
+      >
+        <span
+          className={`flex size-7 items-center justify-center rounded-md border-2 text-base leading-none font-bold ${apparence[e]}`}
+          aria-hidden
+        >
+          {e === 'fait' ? '✓' : e === 'encours' ? '…' : e === 'abandon' ? '✕' : ''}
+        </span>
+      </button>
+      {erreur && (
+        <span className="sr-only" role="alert">
+          {erreur}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Barre du poste : part des tâches terminées (vert) et en cours (orange). */
+function BarreStatuts({ postes, libelle }: { postes: Poste[]; libelle: string }) {
+  const comptees = postes.filter((p) => p.statut !== 'Abandonné');
+  const n = comptees.length;
+  const faites = comptees.filter((p) => p.statut === 'Terminé').length;
+  const enCours = comptees.filter((p) => p.statut === 'En cours').length;
+  const pc = (k: number) => (n ? (k / n) * 100 : 0);
+  return (
+    <div
+      role="progressbar"
+      aria-label={libelle}
+      aria-valuenow={Math.round(pc(faites))}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuetext={`${faites} terminée${faites > 1 ? 's' : ''}, ${enCours} en cours, sur ${n}`}
+      className="flex h-2.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700"
+    >
+      <div className="h-full bg-emerald-600 dark:bg-emerald-500" style={{ width: `${pc(faites)}%` }} />
+      <div className="h-full bg-orange-500" style={{ width: `${pc(enCours)}%` }} />
+    </div>
+  );
+}
+
+// Postes dépliés et position dans la liste, gardés le temps de la session : au retour d'une
+// tâche, on retrouve la liste telle qu'on l'avait laissée.
+const CLE_OUVERTS = 'follhome:travaux:ouverts:';
+const CLE_DEFILEMENT = 'follhome:travaux:defilement:';
+
+function lireOuverts(maison: Maison): string[] {
+  try {
+    const v: unknown = JSON.parse(sessionStorage.getItem(CLE_OUVERTS + maison) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function noterOuvert(maison: Maison, lot: string, ouvert: boolean) {
+  try {
+    const autres = lireOuverts(maison).filter((x) => x !== lot);
+    sessionStorage.setItem(CLE_OUVERTS + maison, JSON.stringify(ouvert ? [...autres, lot] : autres));
+  } catch {
+    // stockage indisponible
+  }
+}
+
 function BlocLot({
   bloc,
   visibles,
@@ -286,14 +387,15 @@ function BlocLot({
   maison: Maison;
 }) {
   const l = bloc.lot;
-  const nb = l?.postes ?? bloc.postes.filter((p) => p.statut !== 'Abandonné').length;
-  const termines = l?.postesTermines ?? bloc.postes.filter((p) => p.statut === 'Terminé').length;
-  const avancement = l?.avancement ?? (nb ? termines / nb : null);
+  const comptees = bloc.postes.filter((p) => p.statut !== 'Abandonné');
+  const nb = comptees.length;
+  const termines = comptees.filter((p) => p.statut === 'Terminé').length;
   const depasse = l ? estEnDepassement(l) : false;
   return (
     <details
       open={ouvert}
-      className="group rounded-2xl bg-white ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
+      onToggle={(e) => noterOuvert(maison, bloc.nom, e.currentTarget.open)}
+      className="group rounded-2xl bg-white ring-2 ring-emerald-600/70 dark:bg-slate-900 dark:ring-emerald-500/70"
     >
       <summary className="flex min-h-14 cursor-pointer list-none flex-col justify-center gap-1.5 px-4 py-2">
         <span className="flex items-center justify-between gap-2 font-semibold">
@@ -307,48 +409,24 @@ function BlocLot({
             <IconeAlerte className="inline size-4 align-text-bottom" /> Dépassement
           </span>
         )}
-        <BarreProgression part={avancement} libelle={`Avancement : ${bloc.nom}`} />
+        <BarreStatuts postes={bloc.postes} libelle={`Avancement : ${bloc.nom}`} />
       </summary>
-      <div className="space-y-2 border-t border-slate-100 px-4 py-3 dark:border-slate-800">
-        {l ? (
-          <>
-            <Montants
-              lignes={[
-                ['Enveloppe', euros(l.enveloppe)],
-                ['Chiffrage', euros(l.chiffrage)],
-                ['Devis retenus', euros(l.devis)],
-                ['Payé', euros(l.paye)],
-              ]}
-            />
-            <TexteEcart libelle="Chiffrage / enveloppe" ecart={l.ecartChiffrage} />
-            {(l.devis ?? 0) > 0 && <TexteEcart libelle="Devis / chiffrage" ecart={l.ecartDevis} />}
-            <p className="text-sm text-slate-600 dark:text-slate-400">Avancement : {pourcent(avancement)}</p>
-          </>
-        ) : (
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Hors suivi par poste · chiffrage {euros(bloc.postes.reduce((s, p) => s + (p.totalTtc ?? 0), 0))}
-          </p>
-        )}
-      </div>
-      <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+      <ul className="divide-y divide-slate-100 border-t border-slate-200 dark:divide-slate-800 dark:border-slate-700">
         {visibles.map((p) => (
-          <li key={`${p.lot}|${p.poste}|${p.ligne}`}>
-            <Link to={cheminPoste(p, maison)} className="flex min-h-14 items-center gap-2 px-4 py-2">
-              <span className="min-w-0 flex-1">
-                <span
-                  className={`block leading-snug ${
-                    p.statut === 'Terminé' || p.statut === 'Abandonné'
-                      ? 'text-slate-500 dark:text-slate-400'
-                      : 'font-medium'
-                  }`}
-                >
-                  {p.poste}
-                </span>
-                <span className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
-                  <PastilleStatutTravaux statut={p.statut} brut={p.statutBrut} />
-                  <span className="tabular-nums">{eurosExact(p.devis ?? p.totalTtc)}</span>
-                  {p.devis === null && p.totalTtc !== null && <span>(chiffrage)</span>}
-                </span>
+          <li key={`${p.lot}|${p.poste}|${p.ligne}`} className="flex items-center pl-1">
+            <CaseTache p={p} maison={maison} />
+            <Link
+              to={cheminPoste(p, maison)}
+              className="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2 pr-4"
+            >
+              <span
+                className={`min-w-0 flex-1 leading-snug ${
+                  p.statut === 'Terminé' || p.statut === 'Abandonné'
+                    ? 'text-slate-500 line-through decoration-slate-400/60 dark:text-slate-400'
+                    : 'font-medium'
+                }`}
+              >
+                {p.poste}
               </span>
               <IconeChevron className="shrink-0 text-slate-400" />
             </Link>
@@ -449,6 +527,20 @@ function PostesMaison({ t }: { t: TravauxMaison }) {
   const garder = (p: Poste) =>
     (filtre === null || p.statut === filtre) && !(masquerTermines && p.statut === 'Terminé');
   const enFiltre = filtre !== null;
+  const [ouverts] = useState(() => lireOuverts(maison));
+  const retourArriere = useNavigationType() === 'POP';
+  useLayoutEffect(() => {
+    // Retour depuis une tâche : on revient à la même hauteur dans la liste.
+    if (retourArriere) {
+      const y = Number(sessionStorage.getItem(CLE_DEFILEMENT + maison));
+      if (y > 0) window.scrollTo?.(0, y);
+    }
+  }, [retourArriere, maison]);
+  useEffect(() => {
+    const noter = () => sessionStorage.setItem(CLE_DEFILEMENT + maison, String(Math.round(window.scrollY)));
+    window.addEventListener('scroll', noter, { passive: true });
+    return () => window.removeEventListener('scroll', noter);
+  }, [maison]);
   const lienAjoutPoste = (
     <Link
       to={`/travaux/ajouter-poste?maison=${maison}`}
@@ -497,7 +589,7 @@ function PostesMaison({ t }: { t: TravauxMaison }) {
                   key={`${b.nom}-${enFiltre ? 'f' : ''}`}
                   bloc={b}
                   visibles={visibles}
-                  ouvert={enFiltre}
+                  ouvert={enFiltre || ouverts.includes(b.nom)}
                   maison={maison}
                 />
               );

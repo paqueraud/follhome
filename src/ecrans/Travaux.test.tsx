@@ -52,6 +52,7 @@ const texte = (el: Element) => (el.textContent ?? '').replace(/\s/g, ' ');
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   reinitialiserEcritures();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -114,7 +115,10 @@ describe('liste des travaux (démonstration)', () => {
     const liens = () =>
       screen.getAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/travaux/poste'));
     expect(liens().length).toBeGreaterThan(0);
-    liens().forEach((a) => expect(a).toHaveTextContent('Terminé'));
+    // Chaque tâche affichée a sa case verte (terminée).
+    const cases = screen.getAllByRole('checkbox', { name: /^« .+ » : / });
+    expect(cases.length).toBe(liens().length);
+    cases.forEach((c) => expect(c).toHaveAttribute('aria-checked', 'true'));
     fireEvent.click(screen.getByLabelText('Masquer les tâches terminées'));
     expect(
       screen.queryAllByRole('link').filter((a) => a.getAttribute('href')?.startsWith('/travaux/poste')),
@@ -486,5 +490,54 @@ describe('appareil photo d’une tâche', () => {
     // Un second « retour » mène bien à la liste des travaux (pas d'étape en trop).
     fireEvent.click(screen.getByRole('button', { name: 'Retour du téléphone' }));
     expect(await screen.findByRole('heading', { name: /Travaux/ })).toBeInTheDocument();
+  });
+});
+
+describe('cases d’avancement et retour à la liste', () => {
+  it('la case passe de vide à en cours puis terminée, et la barre du poste suit', async () => {
+    afficher('/travaux');
+    await screen.findByRole('heading', { name: 'Travaux' });
+    // Pas de chiffres dans le poste déplié, ni de statut sous le titre de la tâche.
+    const details = screen.getByText(LOT, { selector: 'summary span span' }).closest('details')!;
+    expect(within(details).queryByText('Devis retenus')).toBeNull();
+    expect(within(details).queryByText('(chiffrage)')).toBeNull();
+    const caseTache = () => screen.getByRole('checkbox', { name: new RegExp(`^« ${POSTE} »`) });
+    const avant = caseTache().getAttribute('aria-checked');
+    if (avant !== 'false') {
+      // Le jeu d'essai peut commencer ailleurs : on ramène la tâche à « pas commencée ».
+      while (caseTache().getAttribute('aria-checked') !== 'false') fireEvent.click(caseTache());
+    }
+    fireEvent.click(caseTache());
+    await waitFor(() => expect(caseTache()).toHaveAttribute('aria-checked', 'mixed'));
+    expect(caseTache()).toHaveAccessibleName(`« ${POSTE} » : en cours`);
+    fireEvent.click(caseTache());
+    await waitFor(() => expect(caseTache()).toHaveAttribute('aria-checked', 'true'));
+    const barre = screen.getByRole('progressbar', { name: `Avancement : ${LOT}` });
+    expect(barre.getAttribute('aria-valuetext')).toMatch(/^[1-9]\d* terminée/);
+  });
+
+  it('garde le poste déplié au retour d’une tâche', async () => {
+    const { unmount } = afficher('/travaux');
+    await screen.findByRole('heading', { name: 'Travaux' });
+    const poste = screen.getByText(LOT, { selector: 'summary span span' }).closest('details')!;
+    poste.open = true;
+    fireEvent(poste, new Event('toggle'));
+    unmount();
+    afficher('/travaux');
+    await screen.findByRole('heading', { name: 'Travaux' });
+    expect(screen.getByText(LOT, { selector: 'summary span span' }).closest('details')!.open).toBe(true);
+  });
+});
+
+describe('statut suivant d’une case', () => {
+  it('pas commencée → En cours → Terminé → statut d’avant', async () => {
+    const { statutSuivant } = await import('./travaux-chemins.ts');
+    expect(statutSuivant('Devis signé', null)).toBe('En cours');
+    expect(statutSuivant(null, null)).toBe('En cours');
+    expect(statutSuivant('En cours', null)).toBe('Terminé');
+    expect(statutSuivant('Terminé', 'Devis signé')).toBe('Devis signé');
+    expect(statutSuivant('Terminé', 'En cours')).toBe('À chiffrer');
+    expect(statutSuivant('Terminé', null)).toBe('À chiffrer');
+    expect(statutSuivant('Abandonné', null)).toBe('En cours');
   });
 });
