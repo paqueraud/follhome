@@ -1058,7 +1058,7 @@ function Maquette({ m }: { m: Media }) {
   }
   return (
     <Suspense fallback={<Chargement />}>
-      <Visionneuse3D source={q.data} titre={m.nom} />
+      <Visionneuse3D source={q.data} titre={m.nom} cle={m.id} />
     </Suspense>
   );
 }

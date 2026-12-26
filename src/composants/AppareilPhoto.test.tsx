@@ -86,7 +86,7 @@ describe('appareil photo de l’application', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D);
+    } as never);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (rappel) {
       rappel(new Blob(['jpeg'], { type: 'image/jpeg' }));
     });

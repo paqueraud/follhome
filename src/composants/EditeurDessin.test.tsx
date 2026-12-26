@@ -33,9 +33,7 @@ const RECT = { left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300
 
 describe('EditeurDessin', () => {
   beforeEach(() => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-      () => fauxContexte() as unknown as CanvasRenderingContext2D,
-    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => fauxContexte() as never);
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (rappel, type) {
       rappel(new Blob(['jpeg'], { type: type ?? 'image/png' }));
     });
