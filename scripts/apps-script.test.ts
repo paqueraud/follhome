@@ -79,6 +79,10 @@ function fauxClasseur(onglets: Record<string, Grille>, formules: Formules = {}, 
     getLastColumn: () => largeurDe(nom),
     insertRowAfter: (r: number) => inserer(nom, r),
     insertRowBefore: (r: number) => inserer(nom, r - 1),
+    deleteRow: (r: number) => {
+      valeurs[nom]!.splice(r - 1, 1);
+      f[nom]!.splice(r - 1, 1);
+    },
     getRange: (r: number, c: number, nl = 1, nc = 1) => ({
       r,
       c,
@@ -1361,7 +1365,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.8.0');
+      expect(d.version).toBe('1.9.0');
       expect(d.medias.dossiers).toEqual({
         visite: false,
         'photos-avant': false,
@@ -1570,6 +1574,89 @@ describe('script Apps Script', () => {
       expect(s.post({ action: 'ajouterTravaux', jeton: JETON, ajout: { sorte: 'lot' } }).erreur).toBe(
         'maison_invalide',
       );
+    });
+  });
+  describe('modification et suppression de travaux (1.9.0)', () => {
+    const avecVente = () => charger({ ...PROPS, ID_TRAVAUX_VENTE: 'id-travaux-vente' });
+    const vente = (x: ReturnType<typeof charger>) => x.classeurs['id-travaux-vente']!;
+    const colonne = (x: ReturnType<typeof charger>, onglet: string, k = 0) =>
+      vente(x).valeurs[onglet]!.map((l) => l[k]);
+    const modif = (x: ReturnType<typeof charger>, m: Record<string, unknown>) =>
+      x.post({ action: 'modifierTravaux', jeton: JETON, modif: { maison: 'vente', ...m } });
+
+    it('renomme une tâche et la change de poste, formules gardées', () => {
+      const x = avecVente();
+      const r = modif(x, {
+        sorte: 'modifierTache',
+        lot: '02 Jardin',
+        poste: 'Jardin – tâche 1',
+        nouveauLot: '03 Petites réparations',
+        nouveauPoste: 'Tailler la haie',
+      });
+      expect(r.ok).toBe(true);
+      const ligne = vente(x).valeurs['Détail']![r.ligne - 1]!;
+      expect(ligne.slice(0, 2)).toEqual(['03 Petites réparations', 'Tailler la haie']);
+      expect(vente(x).formules['Détail']![r.ligne - 1]![4]).toBe('=FORMULE()');
+      expect(x.cache.size).toBe(0);
+      // L'ancienne tâche n'existe plus.
+      expect(modif(x, { sorte: 'supprimerTache', lot: '02 Jardin', poste: 'Jardin – tâche 1' }).erreur).toBe(
+        'tache_inconnue',
+      );
+    });
+
+    it('supprime une tâche', () => {
+      const x = avecVente();
+      const avant = colonne(x, 'Détail', 1).length;
+      const r = modif(x, { sorte: 'supprimerTache', lot: '02 Jardin', poste: 'Jardin – tâche 1' });
+      expect(r.ok).toBe(true);
+      expect(colonne(x, 'Détail', 1)).not.toContain('Jardin – tâche 1');
+      expect(colonne(x, 'Détail', 1).length).toBe(avant - 1);
+    });
+
+    it('renomme un poste partout et change son enveloppe', () => {
+      const x = avecVente();
+      const nb = colonne(x, 'Détail').filter((v) => v === '02 Jardin').length;
+      const r = modif(x, {
+        sorte: 'modifierLot',
+        lot: '02 Jardin',
+        nouveauNom: '02 Jardin et haies',
+        enveloppe: 750,
+      });
+      expect(r).toMatchObject({ ok: true, tachesRenommees: nb });
+      expect(colonne(x, 'Synthèse')).toContain('02 Jardin et haies');
+      expect(colonne(x, 'Détail').filter((v) => v === '02 Jardin et haies').length).toBe(nb);
+      expect(colonne(x, 'Détail')).not.toContain('02 Jardin');
+      const suivi = vente(x).valeurs.Suivi!.find((l) => l[0] === '02 Jardin et haies');
+      expect(suivi?.[1]).toBe(750);
+      expect(modif(x, { sorte: 'modifierLot', lot: '02 Jardin et haies', nouveauNom: 'TOTAL' }).erreur).toBe(
+        'nom_reserve',
+      );
+    });
+
+    it('supprime un poste avec ses tâches, dans « Détail », « Suivi » et « Synthèse »', () => {
+      const x = avecVente();
+      const r = modif(x, { sorte: 'supprimerLot', lot: '02 Jardin' });
+      expect(r.ok).toBe(true);
+      expect(r.tachesSupprimees).toBeGreaterThan(0);
+      expect(colonne(x, 'Détail')).not.toContain('02 Jardin');
+      expect(colonne(x, 'Suivi')).not.toContain('02 Jardin');
+      expect(colonne(x, 'Synthèse')).not.toContain('02 Jardin');
+      expect(colonne(x, 'Synthèse')).toContain('03 Petites réparations');
+    });
+
+    it('refuse un poste absent de « Synthèse », sans rien modifier', () => {
+      const x = avecVente();
+      const avant = JSON.stringify(x.classeurs['id-travaux']!.valeurs);
+      const lot = x
+        .get({ action: 'lire', jeton: JETON })
+        .travaux.Suivi.find((l: unknown[]) => typeof l[0] === 'string' && /^\d/.test(l[0]))[0];
+      const r = x.post({
+        action: 'modifierTravaux',
+        jeton: JETON,
+        modif: { sorte: 'supprimerLot', maison: 'achat', lot },
+      });
+      expect(r.erreur).toBe('structure_inattendue');
+      expect(JSON.stringify(x.classeurs['id-travaux']!.valeurs)).toBe(avant);
     });
   });
 });

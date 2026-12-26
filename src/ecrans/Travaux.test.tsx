@@ -8,6 +8,7 @@ import { enregistrerReglages, REGLAGES_VIDES } from '../data/reglages.ts';
 import { aujourdhuiParis } from '../data/temps.ts';
 import { FichePoste, ListeTravaux } from './Travaux.tsx';
 import { AjoutPosteTravaux, AjoutTacheTravaux } from './AjoutTravaux.tsx';
+import { ModifPosteTravaux } from './ModifTravaux.tsx';
 
 const LOT = '00 Préparation';
 const POSTE = 'Préparation – poste 1';
@@ -22,6 +23,7 @@ function afficher(chemin: string) {
           <Route path="/travaux/poste" element={<FichePoste />} />
           <Route path="/travaux/ajouter-poste" element={<AjoutPosteTravaux />} />
           <Route path="/travaux/ajouter-tache" element={<AjoutTacheTravaux />} />
+          <Route path="/travaux/modifier-poste" element={<ModifPosteTravaux />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -262,6 +264,93 @@ describe('fiche d’un poste (script)', () => {
       action: 'ajouterTravaux',
       jeton: 'j',
       ajout: { sorte: 'poste', maison: 'vente', lot: '02 Jardin', poste: 'Tailler la haie', tva: 0.1 },
+    });
+  });
+});
+
+describe('modification et suppression (démonstration)', () => {
+  it('renomme une tâche et la change de poste depuis sa fiche', async () => {
+    afficher(FICHE);
+    await screen.findByRole('heading', { name: POSTE });
+    const carte = screen.getByRole('heading', { name: 'Tâche' }).closest('section') ?? document.body;
+    const enregistrer = within(carte as HTMLElement).getByRole('button', {
+      name: 'Enregistrer le libellé et le poste',
+    });
+    expect(enregistrer).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Libellé de la tâche'), { target: { value: 'Ragréage' } });
+    fireEvent.change(screen.getByLabelText('Poste'), { target: { value: '08 Sols' } });
+    fireEvent.click(enregistrer);
+    expect(await screen.findByRole('heading', { name: 'Ragréage' })).toBeInTheDocument();
+    expect(screen.getByText('08 Sols', { selector: 'p' })).toBeInTheDocument();
+  });
+
+  it('supprime une tâche après confirmation', async () => {
+    afficher(FICHE);
+    await screen.findByRole('heading', { name: POSTE });
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer cette tâche…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Non, garder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer cette tâche…' }));
+    expect(screen.getByRole('group', { name: 'Confirmer la suppression' })).toHaveTextContent(POSTE);
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, supprimer' }));
+    expect(await screen.findByRole('heading', { name: 'Travaux' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: new RegExp(POSTE) })).not.toBeInTheDocument();
+  });
+
+  it('renomme un poste et change son enveloppe', async () => {
+    afficher('/travaux?maison=vente');
+    fireEvent.click(await screen.findByRole('link', { name: 'Modifier ou supprimer le poste 02 Jardin' }));
+    const nom = await screen.findByLabelText('Nom du poste');
+    expect(nom).toHaveValue('02 Jardin');
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    fireEvent.change(nom, { target: { value: 'TOTAL jardin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('réservé');
+    fireEvent.change(nom, { target: { value: '02 Jardin et haies' } });
+    fireEvent.change(screen.getByLabelText(/Enveloppe/), { target: { value: '2 000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(await screen.findByRole('heading', { name: 'Postes de Maison des Saules' })).toBeInTheDocument();
+    expect(screen.getByText('02 Jardin et haies')).toBeInTheDocument();
+    expect(screen.queryByText('02 Jardin')).not.toBeInTheDocument();
+  });
+
+  it('supprime un poste et ses tâches après confirmation', async () => {
+    afficher('/travaux/modifier-poste?maison=vente&lot=02%20Jardin');
+    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer ce poste…' }));
+    expect(screen.getByRole('group', { name: 'Confirmer la suppression' })).toHaveTextContent(
+      /Supprimer « 02 Jardin » et ses \d+ tâches? des onglets « Détail », « Suivi » et « Synthèse »/,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, supprimer' }));
+    expect(await screen.findByRole('heading', { name: 'Postes de Maison des Saules' })).toBeInTheDocument();
+    expect(screen.queryByText('02 Jardin')).not.toBeInTheDocument();
+    expect(screen.getByText('03 Petites réparations')).toBeInTheDocument();
+  });
+
+  it('envoie la suppression d’une tâche au script', async () => {
+    enregistrerReglages({
+      ...REGLAGES_VIDES,
+      urlScript: 'https://script.google.com/macros/s/' + 'test-identifiant-fictif' + '/exec',
+      jeton: 'j',
+    });
+    const posts: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, o?: RequestInit) => {
+        if (o?.method === 'POST') {
+          posts.push(JSON.parse(String(o.body)) as Record<string, unknown>);
+          return new Response(JSON.stringify({ ok: true, ligne: 2 }));
+        }
+        return new Response(JSON.stringify(creerReponseDemo(aujourdhuiParis())));
+      }),
+    );
+    afficher(FICHE);
+    await screen.findByRole('heading', { name: POSTE });
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer cette tâche…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Oui, supprimer' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({
+      action: 'modifierTravaux',
+      jeton: 'j',
+      modif: { sorte: 'supprimerTache', maison: 'achat', lot: LOT, poste: POSTE },
     });
   });
 });

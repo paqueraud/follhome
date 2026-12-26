@@ -9,6 +9,7 @@ import { appliquerEcritures, ecrituresDerivees, type DemandeEcriture } from '../
 import { appliquerAjout, type DemandeAjout } from '../noyau/ajout.ts';
 import { appliquerEntree, type DemandeEntree } from '../noyau/entrees.ts';
 import { appliquerAjoutTravaux, type DemandeAjoutTravaux } from '../noyau/ajoutTravaux.ts';
+import { appliquerModifTravaux, type DemandeModifTravaux } from '../noyau/modifTravaux.ts';
 import { appelerPost, ErreurScript } from './client.ts';
 import { cleSource, garderDonnees } from './donnees.ts';
 import { estModeDemo, lireReglages } from './reglages.ts';
@@ -27,6 +28,8 @@ export interface EcritureEnAttente {
   entree?: DemandeEntree;
   /** …ou ajout d'un poste ou d'une tâche de travaux. */
   ajoutTravaux?: DemandeAjoutTravaux;
+  /** …ou modification ou suppression d'un poste ou d'une tâche de travaux. */
+  modifTravaux?: DemandeModifTravaux;
   creeLe: string;
 }
 
@@ -35,13 +38,16 @@ type ModifDemo =
   | DemandeEcriture
   | { ajout: DemandeAjout }
   | { entree: DemandeEntree }
-  | { ajoutTravaux: DemandeAjoutTravaux };
+  | { ajoutTravaux: DemandeAjoutTravaux }
+  | { modifTravaux: DemandeModifTravaux };
 
 const libelleTravaux = (a: DemandeAjoutTravaux) => (a.sorte === 'lot' ? a.nom : a.poste);
+const libelleModif = (m: DemandeModifTravaux) => ('poste' in m ? m.poste : m.lot);
 const libelleDe = (e: EcritureEnAttente) =>
   e.ajout?.libelle ??
   e.entree?.libelle ??
   (e.ajoutTravaux ? libelleTravaux(e.ajoutTravaux) : undefined) ??
+  (e.modifTravaux ? libelleModif(e.modifTravaux) : undefined) ??
   e.demande?.libelle ??
   '';
 
@@ -53,10 +59,12 @@ function appliquer(
     ajout?: DemandeAjout;
     entree?: DemandeEntree;
     ajoutTravaux?: DemandeAjoutTravaux;
+    modifTravaux?: DemandeModifTravaux;
   },
 ): ReponseLire {
   if (e.ajout) return appliquerAjout(r, e.ajout) ?? r;
   if (e.ajoutTravaux) return appliquerAjoutTravaux(r, e.ajoutTravaux) ?? r;
+  if (e.modifTravaux) return appliquerModifTravaux(r, e.modifTravaux) ?? r;
   if (e.entree) return appliquerEntree(r, e.entree) ?? r;
   let x = r;
   for (const d of e.derivees ?? []) x = appliquerEcritures(x, [d]) ?? x;
@@ -127,7 +135,9 @@ export function superposer(reponse: ReponseLire, source: string): ReponseLire {
             ? { entree: m.entree }
             : 'ajoutTravaux' in m
               ? { ajoutTravaux: m.ajoutTravaux }
-              : { derivees: [m] },
+              : 'modifTravaux' in m
+                ? { modifTravaux: m.modifTravaux }
+                : { derivees: [m] },
       )
     : etat.file.filter((e) => e.source === source);
   // Une modification devenue inapplicable (ligne disparue) est ignorée une à une.
@@ -157,6 +167,14 @@ const MESSAGES_REFUS: Record<string, string> = {
     'L’onglet « Détail » n’a aucune ligne à recopier : ajoutez la première tâche dans le classeur.',
   structure_inattendue:
     'Les onglets « Synthèse » et « Suivi » n’ont pas la structure attendue : ajout abandonné, rien n’a été modifié.',
+  tache_inconnue: 'Cette tâche n’existe plus dans le classeur : modification abandonnée.',
+  derniere_tache:
+    'L’onglet « Détail » doit garder au moins une tâche (elle sert de modèle aux ajouts) : suppression refusée.',
+  dernier_poste: 'Le classeur doit garder au moins un poste : suppression refusée.',
+  option_requise: 'Un groupe d’options doit garder un nom commençant par « Option » : modification refusée.',
+  nom_reserve: 'Ce nom est réservé par le classeur (TOTAL, Aléas, Option) : modification refusée.',
+  libelle_manquant: 'Nom manquant : modification refusée.',
+  type_invalide: 'Le script n’est pas à jour : recopiez Code.gs et Noyau.gs puis redéployez.',
   maison_invalide: 'Le script n’est pas à jour : recopiez Code.gs et Noyau.gs puis redéployez.',
 };
 
@@ -181,9 +199,11 @@ export async function viderFile(client: QueryClient | null = clientActif): Promi
             ? { action: 'ajouter', jeton: reglages.jeton, ajout: e.ajout }
             : e.ajoutTravaux
               ? { action: 'ajouterTravaux', jeton: reglages.jeton, ajout: e.ajoutTravaux }
-              : e.entree
-                ? { action: 'saisir', jeton: reglages.jeton, entree: e.entree, revenus: reglages.revenus }
-                : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
+              : e.modifTravaux
+                ? { action: 'modifierTravaux', jeton: reglages.jeton, modif: e.modifTravaux }
+                : e.entree
+                  ? { action: 'saisir', jeton: reglages.jeton, entree: e.entree, revenus: reglages.revenus }
+                  : { action: 'ecrire', jeton: reglages.jeton, ...e.demande },
         );
         envoyees++;
         // Reporter la modification dans les données gardées pour éviter un retour en arrière à l'écran.
@@ -277,6 +297,26 @@ export function useAjouterTravaux() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       source: cleSource(reglages),
       ajoutTravaux,
+      creeLe: new Date().toISOString(),
+    };
+    changer({ file: [...etat.file, e] });
+    void viderFile(client);
+  };
+}
+
+/** Renvoie la fonction de modification ou de suppression d'un poste ou d'une tâche de travaux. */
+export function useModifierTravaux() {
+  const client = useQueryClient();
+  return (modifTravaux: DemandeModifTravaux) => {
+    const reglages = lireReglages();
+    if (estModeDemo(reglages)) {
+      changer({ demo: [...etat.demo, { modifTravaux }] });
+      return;
+    }
+    const e: EcritureEnAttente = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      source: cleSource(reglages),
+      modifTravaux,
       creeLe: new Date().toISOString(),
     };
     changer({ file: [...etat.file, e] });

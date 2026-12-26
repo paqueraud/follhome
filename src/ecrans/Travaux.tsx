@@ -11,7 +11,8 @@ import { cheminListe, cheminPoste, maisonDeLAdresse, TAUX_TVA, travauxDe } from 
 import { BarreProgression, Carte, Chargement, Erreur, Repliable, TitreEcran } from '../composants/Base.tsx';
 import { IconeAlerte, IconeChevron } from '../composants/Icones.tsx';
 import { cellule, date, euros, pourcent } from '../composants/format.ts';
-import { useModele } from '../data/donnees.ts';
+import { useContexteModifTravaux, useModele } from '../data/donnees.ts';
+import { GestionTache } from './ModifTravaux.tsx';
 import { useEcrire } from '../data/ecritures.ts';
 import { STATUTS_TRAVAUX, type Cellule, type StatutTravaux } from '../noyau/cellules.ts';
 import { normaliser } from '../noyau/libelles.ts';
@@ -361,6 +362,15 @@ function BlocLot({
             className="flex min-h-12 items-center gap-2 px-4 text-sm font-semibold text-teal-800 dark:text-teal-300"
           >
             <span aria-hidden>+</span> Ajouter une tâche
+          </Link>
+        </li>
+        <li>
+          <Link
+            to={`/travaux/modifier-poste?${new URLSearchParams({ maison, lot: bloc.nom }).toString()}`}
+            aria-label={`Modifier ou supprimer le poste ${bloc.nom}`}
+            className="flex min-h-12 items-center gap-2 px-4 text-sm font-semibold text-slate-700 dark:text-slate-300"
+          >
+            <span aria-hidden>✎</span> Modifier le poste
           </Link>
         </li>
       </ul>
@@ -747,6 +757,7 @@ export function FichePoste() {
   const t = m ? travauxDe(m, maison) : null;
   const p = t?.postes.find((x) => memeLot(x.lot, lot) && normaliser(x.poste) === normaliser(nom));
   const enregistrer = useEnregistrer(p ?? POSTE_VIDE, maison);
+  const contexteModif = useContexteModifTravaux(maison);
   const [erreurStatut, setErreurStatut] = useState<string | null>(null);
 
   if (!m) return isPending && !error ? <Chargement /> : <Erreur message={error?.message ?? ''} />;
@@ -1045,6 +1056,8 @@ export function FichePoste() {
           )}
         />
       </Carte>
+
+      <GestionTache key={`${p.lot}|${p.poste}`} p={p} maison={maison} contexte={contexteModif.data ?? null} />
     </div>
   );
 }

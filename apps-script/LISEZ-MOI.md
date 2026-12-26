@@ -148,6 +148,13 @@ Depuis le téléphone, l'application envoie les fichiers un par un, par morceaux
   - le script refuse (« structure inattendue ») si le dernier poste n'est pas le même dans les deux onglets, sans rien modifier ;
   - « Détail » doit garder au moins une tâche (modèle des formules) et ne pas dépasser la ligne 300 couverte par les totaux.
   - Les détails d'une tâche (quantité, unité, prix unitaire, heures, métier, TVA, hypothèse) se modifient aussi depuis sa fiche.
+- **Modification et suppression de travaux** (version 1.9.0), dans le classeur des travaux de chaque maison :
+  - une **tâche** peut être renommée ou changée de poste (cellules « Lot » et « Poste » de sa ligne de « Détail ») ou supprimée (sa ligne de « Détail ») ;
+  - un **poste** peut être renommé : nouveau nom dans « Synthèse » (« Suivi » le reprend par formule) et dans la colonne « Lot » de toutes ses tâches ; son enveloppe se modifie dans « Suivi » ;
+  - un **poste** peut être supprimé avec ses tâches : lignes de « Détail », puis de « Suivi », puis de « Synthèse » ; les plages des totaux se resserrent seules ;
+  - un groupe « Option : … » se renomme (son nom doit garder « Option » en tête) ou se supprime avec ses tâches ;
+  - le script refuse sans rien modifier si le poste n'est pas dans les deux onglets « Synthèse » et « Suivi », si une cellule à modifier contient une formule, s'il s'agit du dernier poste, ou si « Détail » se retrouverait sans aucune tâche ;
+  - pour annuler : **Fichier → Historique des versions** dans le classeur.
 - À vérifier une fois : si une formule du classeur compte les lignes d'un tableau sur une plage fermée (par exemple `E46:E90`), une ligne ajoutée **après la dernière** n'y entre pas. Préférez des plages ouvertes (`E46:E`).
 
 ## Avec clasp (facultatif)
@@ -231,5 +238,13 @@ onglet par maison avec ses postes et leurs tâches ; on peut y ajouter un poste 
 4. Dans l'application, **Actualiser** : le second onglet de la page Travaux apparaît.
 
 Sans `ID_TRAVAUX_VENTE`, la page explique comment brancher ce classeur ; le reste fonctionne.
+
+## Modifier et supprimer des postes et des tâches (version 1.9.0)
+
+Dans la page Travaux, chaque poste a un lien « Modifier le poste » (renommer, enveloppe, supprimer),
+et la fiche d'une tâche une carte « Tâche » (renommer, changer de poste, supprimer). Une suppression
+se confirme toujours. Pour l'activer : recopiez `Code.gs` **et** `Noyau.gs`, enregistrez, puis
+**Déployer → Gérer les déploiements → crayon → Nouvelle version → Déployer**. Tant que le script
+n'est pas à jour, l'application affiche « Le script n'est pas à jour » et le classeur reste intact.
 La version 1.8.0 ajoute aussi une rubrique de « Photos et 3D » par sous-dossier de `follhome/medias`
 (voir plus haut).

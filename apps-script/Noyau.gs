@@ -587,7 +587,7 @@ var Noyau = (function(exports) {
 		return tableau;
 	}
 	var v = (l, cle) => l.valeurs[cle] ?? null;
-	var texte$1 = (l, cle) => enTexte(v(l, cle));
+	var texte$2 = (l, cle) => enTexte(v(l, cle));
 	var nombre$2 = (l, cle) => enNombre(v(l, cle));
 	var date = (l, cle) => enDate(v(l, cle));
 	/** Un contrôle de cohérence vide ou « OK » n'est pas un avertissement. */
@@ -602,13 +602,13 @@ var Noyau = (function(exports) {
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
 			date: date(l, "date"),
-			libelle: texte$1(l, "libelle") ?? "",
-			responsable: texte$1(l, "responsable"),
+			libelle: texte$2(l, "libelle") ?? "",
+			responsable: texte$2(l, "responsable"),
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			alerte: texte$1(l, "alerte"),
-			commentFaire: texte$1(l, "commentFaire"),
-			regle: texte$1(l, "regle"),
+			alerte: texte$2(l, "alerte"),
+			commentFaire: texte$2(l, "commentFaire"),
+			regle: texte$2(l, "regle"),
 			avertissement: avertissementCoherence(v(l, "controle"))
 		}));
 	}
@@ -622,19 +622,19 @@ var Noyau = (function(exports) {
 			return {
 				n,
 				ligne: l.ligne,
-				categorie: texte$1(l, "categorie"),
-				libelle: texte$1(l, "libelle") ?? "",
+				categorie: texte$2(l, "categorie"),
+				libelle: texte$2(l, "libelle") ?? "",
 				statut: enStatut(v(l, "statut")),
 				statutBrut: texteStatut(v(l, "statut")),
 				dateCible: date(l, "dateCible") ?? (p ? date(p, "dateCible") : null),
-				alerte: texte$1(l, "alerte"),
+				alerte: texte$2(l, "alerte"),
 				faitLe: date(l, "faitLe"),
-				notes: texte$1(l, "notes"),
-				responsable: p ? texte$1(p, "responsable") : null,
-				avecQui: p ? texte$1(p, "avecQui") : null,
-				commentFaire: p ? texte$1(p, "commentFaire") : null,
-				impact: p ? texte$1(p, "impact") : null,
-				repere: p ? texte$1(p, "repere") : null,
+				notes: texte$2(l, "notes"),
+				responsable: p ? texte$2(p, "responsable") : null,
+				avecQui: p ? texte$2(p, "avecQui") : null,
+				commentFaire: p ? texte$2(p, "commentFaire") : null,
+				impact: p ? texte$2(p, "impact") : null,
+				repere: p ? texte$2(p, "repere") : null,
 				decalage: p ? nombre$2(p, "decalage") : null
 			};
 		});
@@ -645,13 +645,13 @@ var Noyau = (function(exports) {
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
 			echeance: date(l, "echeance"),
-			libelle: texte$1(l, "libelle") ?? "",
+			libelle: texte$2(l, "libelle") ?? "",
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			alerte: texte$1(l, "alerte"),
-			risque: texte$1(l, "risque"),
-			parade: texte$1(l, "parade"),
-			qui: texte$1(l, "qui")
+			alerte: texte$2(l, "alerte"),
+			risque: texte$2(l, "risque"),
+			parade: texte$2(l, "parade"),
+			qui: texte$2(l, "qui")
 		}));
 	}
 	function lireAstuces(t) {
@@ -659,14 +659,14 @@ var Noyau = (function(exports) {
 		return t.lignes.map((l) => ({
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
-			theme: texte$1(l, "theme"),
-			libelle: texte$1(l, "libelle") ?? "",
-			quand: texte$1(l, "quand"),
-			gain: texte$1(l, "gain"),
+			theme: texte$2(l, "theme"),
+			libelle: texte$2(l, "libelle") ?? "",
+			quand: texte$2(l, "quand"),
+			gain: texte$2(l, "gain"),
 			statut: enStatut(v(l, "statut")),
 			statutBrut: texteStatut(v(l, "statut")),
-			commentFaire: texte$1(l, "commentFaire"),
-			vigilance: texte$1(l, "vigilance")
+			commentFaire: texte$2(l, "commentFaire"),
+			vigilance: texte$2(l, "vigilance")
 		}));
 	}
 	function lireIdees(t) {
@@ -674,11 +674,11 @@ var Noyau = (function(exports) {
 		return t.lignes.map((l) => ({
 			n: enNumero(v(l, "n")),
 			ligne: l.ligne,
-			theme: texte$1(l, "theme"),
-			libelle: texte$1(l, "libelle") ?? "",
-			priorite: texte$1(l, "priorite"),
-			pourquoi: texte$1(l, "pourquoi"),
-			comment: texte$1(l, "comment")
+			theme: texte$2(l, "theme"),
+			libelle: texte$2(l, "libelle") ?? "",
+			priorite: texte$2(l, "priorite"),
+			pourquoi: texte$2(l, "pourquoi"),
+			comment: texte$2(l, "comment")
 		}));
 	}
 	function lireEcheancier(t) {
@@ -686,7 +686,7 @@ var Noyau = (function(exports) {
 		return t.lignes.filter((l) => date(l, "date") !== null || nombre$2(l, "capitalRestant") !== null).map((l) => ({
 			n: enNumero(v(l, "n")),
 			date: date(l, "date"),
-			phase: texte$1(l, "phase"),
+			phase: texte$2(l, "phase"),
 			totalDecaisse: nombre$2(l, "totalDecaisse"),
 			capitalRestant: nombre$2(l, "capitalRestant"),
 			detail: l.autres
@@ -702,7 +702,7 @@ var Noyau = (function(exports) {
 	function lireLots(t) {
 		if (!t) return [];
 		return t.lignes.map((l) => {
-			const lot = texte$1(l, "lot") ?? "";
+			const lot = texte$2(l, "lot") ?? "";
 			return {
 				ligne: l.ligne,
 				lot,
@@ -739,24 +739,24 @@ var Noyau = (function(exports) {
 			}
 			return {
 				ligne: l.ligne,
-				lot: texte$1(l, "lot") ?? "",
-				poste: texte$1(l, "poste") ?? "",
+				lot: texte$2(l, "lot") ?? "",
+				poste: texte$2(l, "poste") ?? "",
 				quantite: nombre$2(l, "quantite"),
-				unite: texte$1(l, "unite"),
+				unite: texte$2(l, "unite"),
 				totalTtc: nombre$2(l, "totalTtc"),
-				metier: texte$1(l, "metier"),
+				metier: texte$2(l, "metier"),
 				puFourniture: nombre$2(l, "puFourniture"),
 				heuresParUnite: nombre$2(l, "heuresParUnite"),
 				tva: nombre$2(l, "tva"),
-				hypothese: texte$1(l, "hypothese"),
+				hypothese: texte$2(l, "hypothese"),
 				statut: enStatutTravaux(v(l, "statut")),
 				statutBrut: texteStatut(v(l, "statut")),
-				entreprise: texte$1(l, "entreprise"),
+				entreprise: texte$2(l, "entreprise"),
 				devis: nombre$2(l, "devis"),
 				facture: nombre$2(l, "facture"),
 				paye: nombre$2(l, "paye"),
 				datePrevue: date(l, "datePrevue"),
-				notes: texte$1(l, "notes"),
+				notes: texte$2(l, "notes"),
 				chiffrage
 			};
 		});
@@ -2292,9 +2292,9 @@ var Noyau = (function(exports) {
 	// src/noyau/ajoutTravaux.ts
 	/** Dernière ligne de « Détail » couverte par les formules des totaux ('Détail'!$A$2:$A$300). */
 	var LIGNE_MAX_DETAIL = 300;
-	var LONGUEUR_NOM_MAX = 120;
+	var LONGUEUR_NOM_MAX$1 = 120;
 	var LONGUEUR_TEXTE_MAX = 2e3;
-	var cleTache = (lot, poste) => `${normaliser(lot)}|${normaliser(poste)}`;
+	var cleTache$1 = (lot, poste) => `${normaliser(lot)}|${normaliser(poste)}`;
 	function tableau(onglets, nom) {
 		const g = trouverOnglet(onglets, SCHEMAS[nom].onglet);
 		return g ? lireTableau(g, SCHEMAS[nom]) : null;
@@ -2314,7 +2314,7 @@ var Noyau = (function(exports) {
 			const poste = enTexte(l.valeurs.poste ?? null);
 			if (!lot) continue;
 			if (!lotsTaches.some((x) => memeLibelle(x, lot))) lotsTaches.push(lot);
-			if (poste) taches.add(cleTache(lot, poste));
+			if (poste) taches.add(cleTache$1(lot, poste));
 		}
 		const grilleTaux = trouverOnglet(onglets, "Taux") ?? [];
 		const iMetier = grilleTaux.findIndex((l) => memeLibelle(l[0] ?? null, "Métier"));
@@ -2340,7 +2340,7 @@ var Noyau = (function(exports) {
 		}
 		return String(max + 1).padStart(2, "0");
 	}
-	var texte = (v, max = LONGUEUR_TEXTE_MAX) => typeof v === "string" ? v.trim().slice(0, max) : "";
+	var texte$1 = (v, max = LONGUEUR_TEXTE_MAX) => typeof v === "string" ? v.trim().slice(0, max) : "";
 	/** Nombre positif facultatif ; undefined si la valeur est invalide. */
 	function nombre(v, max) {
 		if (v === null || v === void 0 || typeof v === "string" && v.trim() === "") return null;
@@ -2357,7 +2357,7 @@ var Noyau = (function(exports) {
 		};
 		const maison = d.maison;
 		if (d.sorte === "lot") {
-			const nom = texte(d.nom, LONGUEUR_NOM_MAX).replace(/\s+/g, " ");
+			const nom = texte$1(d.nom, LONGUEUR_NOM_MAX$1).replace(/\s+/g, " ");
 			if (!nom || /^\d+$/.test(nom)) return {
 				ok: false,
 				erreur: "libelle_manquant"
@@ -2394,12 +2394,12 @@ var Noyau = (function(exports) {
 			ok: false,
 			erreur: "lot_inconnu"
 		};
-		const poste = texte(d.poste, 300).replace(/\s+/g, " ");
+		const poste = texte$1(d.poste, 300).replace(/\s+/g, " ");
 		if (!poste) return {
 			ok: false,
 			erreur: "libelle_manquant"
 		};
-		if (c.taches.has(cleTache(lot, poste))) return {
+		if (c.taches.has(cleTache$1(lot, poste))) return {
 			ok: false,
 			erreur: "poste_existant"
 		};
@@ -2423,7 +2423,7 @@ var Noyau = (function(exports) {
 				erreur: "tva_invalide"
 			};
 		}
-		let metier = texte(d.metier, 100);
+		let metier = texte$1(d.metier, 100);
 		if (metier && c.metiers.length > 0) {
 			const connu = c.metiers.find((x) => memeLibelle(x, metier));
 			if (!connu) return {
@@ -2453,17 +2453,17 @@ var Noyau = (function(exports) {
 				lot,
 				poste,
 				quantite,
-				unite: texte(d.unite, 40),
+				unite: texte$1(d.unite, 40),
 				puFourniture,
 				heuresParUnite,
 				metier,
 				tva,
-				hypothese: texte(d.hypothese),
+				hypothese: texte$1(d.hypothese),
 				statut,
-				entreprise: texte(d.entreprise, 200),
+				entreprise: texte$1(d.entreprise, 200),
 				devis,
 				datePrevue,
-				notes: texte(d.notes)
+				notes: texte$1(d.notes)
 			}
 		};
 	}
@@ -2590,6 +2590,259 @@ var Noyau = (function(exports) {
 			travaux: onglets
 		};
 	}
+	// src/noyau/modifTravaux.ts
+	var SORTES_MODIF = [
+		"modifierTache",
+		"supprimerTache",
+		"modifierLot",
+		"supprimerLot"
+	];
+	function estModifTravaux(d) {
+		return !!d && typeof d === "object" && SORTES_MODIF.includes(d.sorte);
+	}
+	var LONGUEUR_NOM_MAX = 120;
+	var cleTache = (lot, poste) => `${normaliser(lot)}|${normaliser(poste)}`;
+	function lignesTaches(t) {
+		return t.lignes.filter((l) => enTexte(l.valeurs.lot ?? null) || enTexte(l.valeurs.poste ?? null));
+	}
+	function contexteModifTravaux(onglets) {
+		const base = contexteAjoutTravaux(onglets);
+		const g = trouverOnglet(onglets, SCHEMAS.detail.onglet);
+		const t = g ? lireTableau(g, SCHEMAS.detail) : null;
+		const tachesParLot = {};
+		const lignes = t ? lignesTaches(t) : [];
+		for (const l of lignes) {
+			const lot = enTexte(l.valeurs.lot ?? null);
+			if (lot) tachesParLot[normaliser(lot)] = (tachesParLot[normaliser(lot)] ?? 0) + 1;
+		}
+		return {
+			...base,
+			tachesParLot,
+			nbTaches: lignes.length
+		};
+	}
+	var texte = (v, max) => typeof v === "string" ? v.trim().replace(/\s+/g, " ").slice(0, max) : "";
+	/** Vérifie et normalise une demande de modification ou de suppression. */
+	function validerModifTravaux(brut, c) {
+		const d = brut ?? {};
+		if (!estMaison(d.maison)) return {
+			ok: false,
+			erreur: "maison_invalide"
+		};
+		const maison = d.maison;
+		const lot = c.lotsTaches.find((x) => memeLibelle(x, d.lot));
+		if (!lot) return {
+			ok: false,
+			erreur: "lot_inconnu"
+		};
+		const nbDuLot = c.tachesParLot[normaliser(lot)] ?? 0;
+		const estLotSuivi = c.lots.some((x) => memeLibelle(x, lot));
+		if (d.sorte === "modifierTache" || d.sorte === "supprimerTache") {
+			const poste = texte(d.poste, 300);
+			if (!poste || !c.taches.has(cleTache(lot, poste))) return {
+				ok: false,
+				erreur: "tache_inconnue"
+			};
+			if (d.sorte === "supprimerTache") {
+				if (c.nbTaches <= 1) return {
+					ok: false,
+					erreur: "derniere_tache"
+				};
+				return {
+					ok: true,
+					demande: {
+						sorte: "supprimerTache",
+						maison,
+						lot,
+						poste
+					}
+				};
+			}
+			const nouveauLot = c.lotsTaches.find((x) => memeLibelle(x, d.nouveauLot));
+			if (!nouveauLot) return {
+				ok: false,
+				erreur: "lot_inconnu"
+			};
+			const nouveauPoste = texte(d.nouveauPoste, 300);
+			if (!nouveauPoste) return {
+				ok: false,
+				erreur: "libelle_manquant"
+			};
+			if (!(cleTache(lot, poste) === cleTache(nouveauLot, nouveauPoste)) && c.taches.has(cleTache(nouveauLot, nouveauPoste))) return {
+				ok: false,
+				erreur: "poste_existant"
+			};
+			if (nouveauLot === lot && nouveauPoste === poste) return {
+				ok: false,
+				erreur: "rien_a_modifier"
+			};
+			return {
+				ok: true,
+				demande: {
+					sorte: "modifierTache",
+					maison,
+					lot,
+					poste,
+					nouveauLot,
+					nouveauPoste
+				}
+			};
+		}
+		if (d.sorte === "supprimerLot") {
+			if (estLotSuivi && c.lots.length <= 1) return {
+				ok: false,
+				erreur: "dernier_poste"
+			};
+			if (nbDuLot > 0 && nbDuLot >= c.nbTaches) return {
+				ok: false,
+				erreur: "derniere_tache"
+			};
+			return {
+				ok: true,
+				demande: {
+					sorte: "supprimerLot",
+					maison,
+					lot
+				}
+			};
+		}
+		if (d.sorte !== "modifierLot") return {
+			ok: false,
+			erreur: "type_invalide"
+		};
+		const nouveauNom = texte(d.nouveauNom, LONGUEUR_NOM_MAX);
+		if (!nouveauNom || /^\d+$/.test(nouveauNom)) return {
+			ok: false,
+			erreur: "libelle_manquant"
+		};
+		const genre = genreLot(lot);
+		if (genreLot(nouveauNom) !== genre) return {
+			ok: false,
+			erreur: genre === "option" ? "option_requise" : "nom_reserve"
+		};
+		if (genre === "option" && /^\s*option/i.test(lot) && !/^\s*option/i.test(nouveauNom)) return {
+			ok: false,
+			erreur: "option_requise"
+		};
+		if (!memeLibelle(nouveauNom, lot) && c.lotsTaches.some((x) => memeLibelle(x, nouveauNom))) return {
+			ok: false,
+			erreur: "lot_existant"
+		};
+		const demande = {
+			sorte: "modifierLot",
+			maison,
+			lot,
+			nouveauNom
+		};
+		if (estLotSuivi && d.enveloppe !== void 0) {
+			if (d.enveloppe === null || typeof d.enveloppe === "string" && d.enveloppe.trim() === "") demande.enveloppe = null;
+			else {
+				const n = enNombre(d.enveloppe);
+				if (n === null || n < 0 || n >= 1e8) return {
+					ok: false,
+					erreur: "montant_invalide"
+				};
+				demande.enveloppe = Math.round(n * 100) / 100;
+			}
+		}
+		return {
+			ok: true,
+			demande
+		};
+	}
+	/**
+	* Lignes (base 1) du poste `nom` dans le tableau des postes de « Synthèse » (en-têtes « Lot | Total TTC »),
+	* avec la colonne (base 0) des noms ; null si absent.
+	*/
+	function ligneLotSynthese(grille, nom) {
+		for (let i = 0; i < grille.length; i++) {
+			const l = grille[i] ?? [];
+			const k = l.findIndex((c) => memeLibelle(c, "Lot"));
+			if (k < 0 || !l.some((c) => memeLibelle(c, "Total TTC"))) continue;
+			for (let j = i + 1; j < grille.length; j++) {
+				const v = enTexte(grille[j]?.[k] ?? null);
+				if (!v) break;
+				if (memeLibelle(v, nom)) return {
+					ligne: j + 1,
+					colonne: k
+				};
+			}
+			return null;
+		}
+		return null;
+	}
+	/** Lignes (base 1) des tâches d'un poste dans « Détail », de haut en bas. */
+	function lignesTachesDuLot(t, lot) {
+		return lignesTaches(t).filter((l) => memeLibelle(l.valeurs.lot, lot)).map((l) => l.ligne);
+	}
+	/** Ligne (base 1) d'une tâche dans « Détail », ou null. */
+	function ligneTache(t, lot, poste) {
+		const l = t.lignes.find((x) => memeLibelle(x.valeurs.lot, lot) && memeLibelle(x.valeurs.poste, poste));
+		return l ? l.ligne : null;
+	}
+	/**
+	* Applique une modification à une réponse « lire » (affichage immédiat, démonstration) :
+	* « Suivi » et « Détail » sont mis à jour, les totaux arriveront à la relecture.
+	* Renvoie null si la modification n'est plus applicable.
+	*/
+	function appliquerModifTravaux(reponse, d) {
+		const source = ongletsDe(reponse, "travaux", d.maison);
+		if (!source) return null;
+		const onglets = { ...source };
+		const nomOnglet = (nom) => Object.keys(onglets).find((k) => memeLibelle(k, nom));
+		const kDetail = nomOnglet(SCHEMAS.detail.onglet);
+		const kSuivi = nomOnglet(SCHEMAS.suiviLots.onglet);
+		const gDetail = kDetail ? (onglets[kDetail] ?? []).map((l) => [...l]) : null;
+		const gSuivi = kSuivi ? (onglets[kSuivi] ?? []).map((l) => [...l]) : null;
+		const tDetail = gDetail ? lireTableau(gDetail, SCHEMAS.detail) : null;
+		const tSuivi = gSuivi ? lireTableau(gSuivi, SCHEMAS.suiviLots) : null;
+		if (!gDetail || !tDetail || !kDetail) return null;
+		const ecrire = (g, ligne, k, v) => {
+			if (k === void 0) return;
+			const r = g[ligne - 1] ?? [];
+			while (r.length <= k) r.push(null);
+			r[k] = v;
+			g[ligne - 1] = r;
+		};
+		const supprimer = (g, lignes) => {
+			for (const n of [...lignes].sort((a, b) => b - a)) g.splice(n - 1, 1);
+		};
+		const lSuivi = tSuivi?.lignes.find((l) => memeLibelle(l.valeurs.lot, d.lot));
+		switch (d.sorte) {
+			case "modifierTache": {
+				const n = ligneTache(tDetail, d.lot, d.poste);
+				if (n === null) return null;
+				ecrire(gDetail, n, tDetail.colonnes.lot, d.nouveauLot);
+				ecrire(gDetail, n, tDetail.colonnes.poste, d.nouveauPoste);
+				break;
+			}
+			case "supprimerTache": {
+				const n = ligneTache(tDetail, d.lot, d.poste);
+				if (n === null) return null;
+				supprimer(gDetail, [n]);
+				break;
+			}
+			case "modifierLot":
+				for (const n of lignesTachesDuLot(tDetail, d.lot)) ecrire(gDetail, n, tDetail.colonnes.lot, d.nouveauNom);
+				if (gSuivi && tSuivi && lSuivi) {
+					ecrire(gSuivi, lSuivi.ligne, tSuivi.colonnes.lot, d.nouveauNom);
+					if (d.enveloppe !== void 0) ecrire(gSuivi, lSuivi.ligne, tSuivi.colonnes.enveloppe, d.enveloppe);
+				}
+				break;
+			case "supprimerLot":
+				supprimer(gDetail, lignesTachesDuLot(tDetail, d.lot));
+				if (gSuivi && lSuivi) supprimer(gSuivi, [lSuivi.ligne]);
+		}
+		onglets[kDetail] = gDetail;
+		if (kSuivi && gSuivi) onglets[kSuivi] = gSuivi;
+		return d.maison === "vente" ? {
+			...reponse,
+			travauxVente: onglets
+		} : {
+			...reponse,
+			travaux: onglets
+		};
+	}
 	exports.CATEGORIES_MEDIAS = CATEGORIES_MEDIAS;
 	exports.CHIFFRES_CLES = CHIFFRES_CLES;
 	exports.COLONNE_DATE = COLONNE_DATE;
@@ -2607,6 +2860,7 @@ var Noyau = (function(exports) {
 	exports.ONGLET_SYNTHESE = ONGLET_SYNTHESE;
 	exports.REGLES_RAPPEL_DEFAUT = REGLES_RAPPEL_DEFAUT;
 	exports.SCHEMAS = SCHEMAS;
+	exports.SORTES_MODIF = SORTES_MODIF;
 	exports.SOUS_BLOC_REVENUS = SOUS_BLOC_REVENUS;
 	exports.STATUTS = STATUTS;
 	exports.STATUTS_TRAVAUX = STATUTS_TRAVAUX;
@@ -2622,6 +2876,7 @@ var Noyau = (function(exports) {
 	exports.appliquerAjoutTravaux = appliquerAjoutTravaux;
 	exports.appliquerEcritures = appliquerEcritures;
 	exports.appliquerEntree = appliquerEntree;
+	exports.appliquerModifTravaux = appliquerModifTravaux;
 	exports.avancement = avancement;
 	exports.avertissementCoherence = avertissementCoherence;
 	exports.calculerEcheance = calculerEcheance;
@@ -2635,6 +2890,7 @@ var Noyau = (function(exports) {
 	exports.construireTravaux = construireTravaux;
 	exports.contexteAjout = contexteAjout;
 	exports.contexteAjoutTravaux = contexteAjoutTravaux;
+	exports.contexteModifTravaux = contexteModifTravaux;
 	exports.dateDemande = dateDemande;
 	exports.definitionCategorie = definitionCategorie;
 	exports.definitionRecue = definitionRecue;
@@ -2662,6 +2918,7 @@ var Noyau = (function(exports) {
 	exports.enTva = enTva;
 	exports.entreesModifiables = entreesModifiables;
 	exports.estMaison = estMaison;
+	exports.estModifTravaux = estModifTravaux;
 	exports.estOuvert = estOuvert;
 	exports.estOuvre = estOuvre;
 	exports.estPanorama = estPanorama;
@@ -2681,6 +2938,9 @@ var Noyau = (function(exports) {
 	exports.joursFeries = joursFeries;
 	exports.lettreColonne = lettreColonne;
 	exports.libelleDossier = libelleDossier;
+	exports.ligneLotSynthese = ligneLotSynthese;
+	exports.ligneTache = ligneTache;
+	exports.lignesTachesDuLot = lignesTachesDuLot;
 	exports.lireBlocLibelleValeur = lireBlocLibelleValeur;
 	exports.lireMetiers = lireMetiers;
 	exports.lireReperes = lireReperes;
@@ -2725,6 +2985,7 @@ var Noyau = (function(exports) {
 	exports.validerEcriture = validerEcriture;
 	exports.validerEntree = validerEntree;
 	exports.validerFichier = validerFichier;
+	exports.validerModifTravaux = validerModifTravaux;
 	exports.validerMorceau = validerMorceau;
 	exports.versJour = versJour;
 	exports.versSaisie = versSaisie;

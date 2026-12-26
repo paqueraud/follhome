@@ -8,6 +8,8 @@
  *   POST {action:"ecrire", jeton, tableau, cle, libelle, colonne, valeur[, maison]} → écrit un champ autorisé
  *   POST {action:"ajouterTravaux", jeton, ajout} → ajoute un poste ou une tâche (version 1.8.0,
  *        règles dans src/noyau/ajoutTravaux.ts)
+ *   POST {action:"modifierTravaux", jeton, modif} → renomme, change de poste ou supprime une tâche,
+ *        renomme ou supprime un poste (version 1.9.0, règles dans src/noyau/modifTravaux.ts)
  *   Photos et maquettes 3D (version 1.4.0, contrat dans src/noyau/medias.ts) :
  *   GET  ?action=medias | vignette&id=… | morceau&id=…&debut=…&fin=…
  *   POST {action:"televerserDebut" | "televerserMorceau" | "corbeille", …}
@@ -21,7 +23,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.8.0';
+var VERSION_SCRIPT = '1.9.0';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -54,6 +56,7 @@ function doPost(e) {
     if (corps.action === 'ecrire') return ecrire_(corps);
     if (corps.action === 'ajouter') return ajouter_(corps);
     if (corps.action === 'ajouterTravaux') return ajouterTravaux_(corps);
+    if (corps.action === 'modifierTravaux') return modifierTravaux_(corps);
     if (corps.action === 'saisir') return saisir_(corps);
     if (corps.action === 'televerserDebut') return televerserDebut_(corps);
     if (corps.action === 'televerserMorceau') return televerserMorceau_(corps);
@@ -622,6 +625,121 @@ function ajouterTravaux_(corps) {
     SpreadsheetApp.flush();
     viderCache_();
     return { ok: true, ligneSynthese: nouvelleSynthese, ligneSuivi: nouvelleSuivi };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Modification et suppression d'un poste ou d'une tâche de travaux
+// ---------------------------------------------------------------------------
+// Tout est vérifié avant la moindre écriture ; une cellule à formule n'est jamais écrasée.
+// Les suppressions se font de bas en haut pour que les numéros de ligne restent justes.
+
+/** Écrit une valeur si la cellule n'a pas de formule ; renvoie vrai si elle a été écrite. */
+function ecrireSiValeur_(feuille, ligne, colonne0, valeur) {
+  var cellule = feuille.getRange(ligne, colonne0 + 1);
+  if (cellule.getFormula()) return false;
+  cellule.setValue(valeur === null ? '' : valeur);
+  return true;
+}
+
+function supprimerLignes_(feuille, lignes) {
+  lignes
+    .slice()
+    .sort(function (a, b) {
+      return b - a;
+    })
+    .forEach(function (n) {
+      feuille.deleteRow(n);
+    });
+}
+
+function modifierTravaux_(corps) {
+  var maison = corps.modif && corps.modif.maison;
+  if (!Noyau.estMaison(maison)) throw erreur_('maison_invalide');
+  var classeur = classeurTravaux_(maison);
+  if (!classeur) throw erreur_('classeur_non_configure');
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(10000)) throw erreur_('occupe');
+  try {
+    var fuseau = classeur.getSpreadsheetTimeZone();
+    var onglets = lireClasseur_(classeur, false);
+    var validation = Noyau.validerModifTravaux(corps.modif, Noyau.contexteModifTravaux(onglets));
+    if (!validation.ok) throw erreur_(validation.erreur);
+    var d = validation.demande;
+
+    var feuilleDetail = trouverFeuille_(classeur, Noyau.SCHEMAS.detail.onglet);
+    if (!feuilleDetail) throw erreur_('onglet_introuvable');
+    var tDetail = Noyau.lireTableau(grilleConvertie_(feuilleDetail, fuseau), Noyau.SCHEMAS.detail);
+    if (!tDetail) throw erreur_('entetes_introuvables');
+    var cLot = tDetail.colonnes.lot;
+    var cPoste = tDetail.colonnes.poste;
+
+    if (d.sorte === 'modifierTache' || d.sorte === 'supprimerTache') {
+      var n = Noyau.ligneTache(tDetail, d.lot, d.poste);
+      if (!n) throw erreur_('ligne_modifiee');
+      if (d.sorte === 'supprimerTache') {
+        feuilleDetail.deleteRow(n);
+      } else {
+        if (
+          feuilleDetail.getRange(n, cLot + 1).getFormula() ||
+          feuilleDetail.getRange(n, cPoste + 1).getFormula()
+        ) {
+          throw erreur_('cellule_formule');
+        }
+        feuilleDetail.getRange(n, cLot + 1).setValue(d.nouveauLot);
+        feuilleDetail.getRange(n, cPoste + 1).setValue(d.nouveauPoste);
+      }
+      SpreadsheetApp.flush();
+      viderCache_();
+      return { ok: true, ligne: n };
+    }
+
+    // Poste : lignes de « Synthèse » et de « Suivi » (absentes pour un groupe « Option : … »).
+    var feuilleSynthese = trouverFeuille_(classeur, 'Synthèse');
+    var feuilleSuivi = trouverFeuille_(classeur, Noyau.SCHEMAS.suiviLots.onglet);
+    if (!feuilleSynthese || !feuilleSuivi) throw erreur_('onglet_introuvable');
+    var posSynthese = Noyau.ligneLotSynthese(grilleConvertie_(feuilleSynthese, fuseau), d.lot);
+    var tSuivi = Noyau.lireTableau(grilleConvertie_(feuilleSuivi, fuseau), Noyau.SCHEMAS.suiviLots);
+    if (!tSuivi) throw erreur_('entetes_introuvables');
+    var lSuivi = tSuivi.lignes.filter(function (l) {
+      return Noyau.memeLibelle(l.valeurs.lot, d.lot);
+    })[0];
+    // Un poste du suivi doit être dans les deux onglets, sinon on ne touche à rien.
+    if (!!posSynthese !== !!lSuivi) throw erreur_('structure_inattendue');
+    var lignesDetail = Noyau.lignesTachesDuLot(tDetail, d.lot);
+
+    if (d.sorte === 'supprimerLot') {
+      supprimerLignes_(feuilleDetail, lignesDetail);
+      // « Suivi » d'abord : ses formules renvoient à « Synthèse ».
+      if (lSuivi) feuilleSuivi.deleteRow(lSuivi.ligne);
+      if (posSynthese) feuilleSynthese.deleteRow(posSynthese.ligne);
+      SpreadsheetApp.flush();
+      viderCache_();
+      return { ok: true, tachesSupprimees: lignesDetail.length };
+    }
+
+    // modifierLot
+    var formules = lignesDetail.filter(function (n) {
+      return feuilleDetail.getRange(n, cLot + 1).getFormula();
+    });
+    if (formules.length) throw erreur_('cellule_formule');
+    if (posSynthese && feuilleSynthese.getRange(posSynthese.ligne, posSynthese.colonne + 1).getFormula())
+      throw erreur_('cellule_formule');
+    lignesDetail.forEach(function (n) {
+      feuilleDetail.getRange(n, cLot + 1).setValue(d.nouveauNom);
+    });
+    if (posSynthese)
+      feuilleSynthese.getRange(posSynthese.ligne, posSynthese.colonne + 1).setValue(d.nouveauNom);
+    if (lSuivi) {
+      ecrireSiValeur_(feuilleSuivi, lSuivi.ligne, tSuivi.colonnes.lot, d.nouveauNom); // formule : reprend « Synthèse »
+      if (d.enveloppe !== undefined && tSuivi.colonnes.enveloppe !== undefined)
+        ecrireSiValeur_(feuilleSuivi, lSuivi.ligne, tSuivi.colonnes.enveloppe, d.enveloppe);
+    }
+    SpreadsheetApp.flush();
+    viderCache_();
+    return { ok: true, tachesRenommees: lignesDetail.length };
   } finally {
     verrou.releaseLock();
   }
