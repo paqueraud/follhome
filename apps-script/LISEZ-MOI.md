@@ -270,3 +270,8 @@ Google Drive :
    la changer de poste ou renommer un poste dans l'application renomme ou déplace aussi son
    dossier. Supprimer une tâche ou un poste laisse ses fichiers dans Drive.
 4. Un fichier déposé à la main dans le dossier d'une tâche apparaît dans sa fiche.
+5. Message « Noyau.gs manque… » ou « Noyau is not defined » : le fichier `Noyau.gs` du projet
+   Apps Script manque, est vide ou a été coupé au collage (il fait environ 100 Ko). Ouvrez
+   `apps-script/Noyau.gs` sur GitHub, bouton **Raw**, Ctrl+A, Ctrl+C. Dans l'éditeur Apps Script,
+   ouvrez `Noyau.gs` (créez-le avec **+ → Script** s'il manque), Ctrl+A puis Ctrl+V, enregistrez.
+   Faites de même pour `Code.gs`, puis publiez une nouvelle version (version 1.10.1).

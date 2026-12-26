@@ -1371,7 +1371,7 @@ describe('script Apps Script', () => {
 
     it('diagnostic : dossiers et nombre de fichiers, sans identifiant', () => {
       let d = s.get({ action: 'diagnostic', jeton: JETON });
-      expect(d.version).toBe('1.10.0');
+      expect(d.version).toBe('1.10.1');
       expect(d.medias.dossiers).toEqual({
         visite: false,
         'photos-avant': false,
@@ -1787,5 +1787,21 @@ describe('script Apps Script', () => {
       const liste = x.post({ action: 'piecesTache', jeton: JETON, categorie: nouvelId });
       expect(liste.categorie.fichiers).toHaveLength(1);
     });
+  });
+  it('répond « noyau_absent » quand Noyau.gs manque, plutôt que « Noyau is not defined »', () => {
+    const sortie: string[] = [];
+    const ctx = {
+      PropertiesService: { getScriptProperties: () => ({ getProperty: () => JETON }) },
+      ContentService: {
+        MimeType: { JSON: 'json' },
+        createTextOutput: (t: string) => ({ setMimeType: () => (sortie.push(t), {}) }),
+      },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(readFileSync('apps-script/Code.gs', 'utf8'), ctx);
+    (ctx as unknown as Record<string, (a: unknown) => unknown>).doGet!({
+      parameter: { action: 'lire', jeton: JETON },
+    });
+    expect(JSON.parse(sortie[0]!)).toEqual({ ok: false, erreur: 'noyau_absent' });
   });
 });

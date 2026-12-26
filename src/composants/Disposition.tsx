@@ -1,11 +1,12 @@
 // Disposition générale : barre d'onglets en bas sur téléphone, menu latéral sur PC.
 import type { ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import { useModele, useModeDemo } from '../data/donnees.ts';
 import { date } from './format.ts';
 import { effacerMessage, useEcrire, useEtatEcritures } from '../data/ecritures.ts';
 import { mettreAJour, useEtatApplication } from '../data/miseAJour.ts';
 import { useEnvoisMedias } from '../data/envois.ts';
+import { cheminEnvoi, VERS_PIECES } from './cheminsEnvois.ts';
 import { NAV_PRINCIPALE, NAV_SECONDAIRE } from './navigation.ts';
 
 function BandeauDemo() {
@@ -47,14 +48,32 @@ function BandeauMiseAJour() {
   );
 }
 
-/** Photos, vidéos et suppressions en attente du réseau. */
+/**
+ * Photos, vidéos et suppressions en attente du réseau. Le bandeau mène à la page où se règle
+ * l'envoi : celui en échec d'abord (Réessayer ou Abandonner), sinon le premier de la file.
+ */
 function BandeauEnvoisMedias() {
-  const { attente, enCours } = useEnvoisMedias();
+  const { envois, attente, enCours } = useEnvoisMedias();
   if (attente === 0) return null;
+  const echecs = envois.filter((e) => e.erreur);
+  const cible = echecs[0] ?? envois[0]!;
+  const n = echecs.length;
   return (
-    <div role="status" className="bg-sky-800 px-4 py-1.5 text-center text-xs font-medium text-white">
-      {attente === 1 ? '1 média' : `${attente} médias`}{' '}
-      {enCours ? 'en cours d’envoi…' : 'en attente du réseau'}
+    <div role="status">
+      <Link
+        to={cheminEnvoi(cible.categorie)}
+        state={VERS_PIECES}
+        className={`flex min-h-9 items-center justify-center gap-1 px-4 py-1.5 text-center text-xs font-medium text-white underline-offset-2 hover:underline ${
+          n > 0 ? 'bg-red-700' : 'bg-sky-800'
+        }`}
+      >
+        <span>
+          {n > 0
+            ? `${n === 1 ? '1 envoi de média en échec' : `${n} envois de médias en échec`} : toucher pour le régler`
+            : `${attente === 1 ? '1 média' : `${attente} médias`} ${enCours ? 'en cours d’envoi…' : 'en attente du réseau'}`}
+        </span>
+        <span aria-hidden="true">›</span>
+      </Link>
     </div>
   );
 }

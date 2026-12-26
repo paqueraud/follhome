@@ -272,3 +272,58 @@ describe('écran Hors connexion (démonstration)', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('bandeau des envois de médias', () => {
+  const TACHE = 'tache:' + JSON.stringify(['vente', '02 Jardin', 'Tailler la haie']);
+
+  it('mène à la fiche de la tâche quand un envoi de pièce jointe attend le réseau', async () => {
+    enLigne(false);
+    await act(async () => {
+      await ajouterEnvoi(TACHE, new File(['%PDF'], 'Devis.pdf', { type: 'application/pdf' }));
+    });
+    afficher('/plus');
+    const lien = await screen.findByRole('link', { name: /1 média en attente du réseau/ });
+    expect(lien).toHaveAttribute(
+      'href',
+      `/travaux/poste?${new URLSearchParams({ lot: '02 Jardin', poste: 'Tailler la haie', maison: 'vente' }).toString()}`,
+    );
+  });
+
+  it('passe en rouge et mène à la rubrique quand un envoi a échoué', async () => {
+    enregistrerReglages(SCRIPT);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_u: string, o?: RequestInit) => {
+        const c = o?.body ? (JSON.parse(String(o.body)) as Record<string, unknown>) : {};
+        if (c.action === 'televerserDebut')
+          return new Response(JSON.stringify({ ok: false, erreur: 'noyau_absent' }));
+        return new Response(JSON.stringify({ ok: false, erreur: 'jeton_invalide' }));
+      }),
+    );
+    await act(async () => {
+      await ajouterEnvoi('photos-avant', new File(['x'], 'facade.jpg', { type: 'image/jpeg' }));
+      await traiterEnvois();
+    });
+    afficher('/plus');
+    const lien = await screen.findByRole('link', {
+      name: /1 envoi de média en échec : toucher pour le régler/,
+    });
+    expect(lien).toHaveAttribute('href', '/medias?c=photos-avant');
+    fireEvent.click(lien);
+    const attente = await screen.findByRole('region', { name: 'Envois en attente' });
+    expect(within(attente).getByText(/Noyau\.gs manque/)).toBeInTheDocument();
+    expect(within(attente).getByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
+  });
+
+  it('laisse choisir n’importe quel fichier dans un dossier (contrôle du format après le choix)', async () => {
+    afficher(
+      '/travaux/poste?' +
+        new URLSearchParams({ lot: '00 Préparation', poste: 'Préparation – poste 1' }).toString(),
+    );
+    const carte = await screen.findByRole('region', { name: 'Photos, vidéos et documents' });
+    expect(within(carte).getByTestId('choisir-fichiers')).not.toHaveAttribute(
+      'accept',
+      expect.stringMatching(/./),
+    );
+  });
+});

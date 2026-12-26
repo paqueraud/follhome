@@ -1,8 +1,17 @@
 // Photos, vidéos, mémos vocaux, panoramas et maquettes 3D : galerie par rubrique, prises de vue
 // depuis le téléphone (mises en file d'envoi, donc possibles sans réseau), visionneuses.
 import { useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useRef, useState, type ChangeEvent, type ReactNode, type TouchEvent } from 'react';
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+  type TouchEvent,
+} from 'react';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BarreProgression, Chargement, Erreur, TitreEcran } from '../composants/Base.tsx';
 import { AppareilPhoto } from '../composants/AppareilPhoto.tsx';
 import { appareilPossible } from '../composants/objectifs.ts';
@@ -23,6 +32,7 @@ import { usePleinEcran } from '../composants/pleinEcran.ts';
 import { useModeDemo } from '../data/donnees.ts';
 import { BoutonDessiner } from './DessinMedia.tsx';
 import { cheminPoste } from './travaux-chemins.ts';
+import { VERS_PIECES } from '../composants/cheminsEnvois.ts';
 import {
   abandonner,
   ajouterEnvoi,
@@ -296,7 +306,9 @@ function BoutonsAjout({
           <IconePhoto className="text-xl" />
           Prendre une photo
         </button>
-        {entree('import', `image/*,video/*,application/pdf,${tout}`, { multiple: true })}
+        {/* Sans filtre : Android ouvre alors son choix complet (Fichiers, Drive, galerie) au lieu de
+            la seule galerie de photos ; le format est contrôlé après le choix. */}
+        {entree('import', '', { multiple: true })}
         {entree('photo', 'image/*', { capture: true })}
         {appareil}
       </div>
@@ -1226,6 +1238,13 @@ export function PiecesTache({ cat }: { cat: IdCategorie }) {
   const c = categorieTache(cat);
   const { q, visibles, rubriqueInconnue } = useListeRubrique(cat);
   const [refus, setRefus] = useState<string[]>([]);
+  const carte = useRef<HTMLElement>(null);
+  const location = useLocation();
+  const defiler = (location.state as { defiler?: string } | null)?.defiler === VERS_PIECES.defiler;
+  useEffect(() => {
+    // Arrivée depuis le bandeau des envois : on descend jusqu'aux pièces jointes.
+    if (defiler) carte.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [defiler, location.key]);
   if (!c) return null;
   const reduire = localStorage.getItem(CLE_REDUIRE) !== 'non';
 
@@ -1249,8 +1268,9 @@ export function PiecesTache({ cat }: { cat: IdCategorie }) {
 
   return (
     <section
+      ref={carte}
       aria-label="Photos, vidéos et documents"
-      className="rounded-2xl bg-white p-4 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
+      className="scroll-mt-4 rounded-2xl bg-white p-4 ring-1 ring-slate-200 dark:bg-slate-900 dark:ring-slate-800"
     >
       <h2 className="mb-1 font-semibold">Photos, vidéos et documents</h2>
       <p className="mb-3 text-xs text-slate-600 dark:text-slate-400">

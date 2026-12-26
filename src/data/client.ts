@@ -19,6 +19,10 @@ const MESSAGES: Record<string, string> = {
   action_inconnue: 'Le script ne connaît pas cette action : il n’est peut-être pas à jour.',
   id_principal_manquant: 'Propriété ID_PRINCIPAL manquante dans le script.',
   erreur_interne: 'Erreur dans le script.',
+  noyau_absent:
+    'Le fichier Noyau.gs manque dans le projet Apps Script, ou il est vide ou incomplet : recopiez-le en entier (avec Code.gs), enregistrez, puis publiez une nouvelle version.',
+  noyau_ancien:
+    'Noyau.gs n’est pas à jour dans le projet Apps Script : recopiez-le en entier avec Code.gs, enregistrez, puis publiez une nouvelle version.',
   reseau: 'Pas de réponse du script : vérifiez la connexion et l’adresse.',
   pas_json:
     'Le script n’a pas répondu en JSON. Causes fréquentes : mauvaise adresse, déploiement non accessible à « Tout le monde », ou script non autorisé.',

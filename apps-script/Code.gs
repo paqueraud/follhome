@@ -25,7 +25,7 @@
  * est dans Noyau.gs, fichier généré à partir du code de l'application.
  */
 
-var VERSION_SCRIPT = '1.10.0';
+var VERSION_SCRIPT = '1.10.1';
 var DUREE_CACHE_S = 300;
 var TAILLE_MORCEAU_CACHE = 90000;
 
@@ -73,6 +73,10 @@ function doPost(e) {
 function repondre_(traitement) {
   var objet;
   try {
+    // Noyau.gs absent, vide, incomplet ou d'une version antérieure : message clair plutôt
+    // qu'une erreur « Noyau is not defined ».
+    if (typeof Noyau === 'undefined') throw erreur_('noyau_absent');
+    if (typeof Noyau.lireIdTache !== 'function') throw erreur_('noyau_ancien');
     objet = traitement();
   } catch (x) {
     objet = { ok: false, erreur: x && x.code ? x.code : 'erreur_interne' };
