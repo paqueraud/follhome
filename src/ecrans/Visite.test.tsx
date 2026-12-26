@@ -315,15 +315,18 @@ describe('bandeau des envois de médias', () => {
     expect(within(attente).getByRole('button', { name: /Réessayer/ })).toBeInTheDocument();
   });
 
-  it('laisse choisir n’importe quel fichier dans un dossier (contrôle du format après le choix)', async () => {
+  it('propose Photo, Galerie et Documents dans les pièces d’une tâche', async () => {
     afficher(
       '/travaux/poste?' +
         new URLSearchParams({ lot: '00 Préparation', poste: 'Préparation – poste 1' }).toString(),
     );
     const carte = await screen.findByRole('region', { name: 'Photos, vidéos et documents' });
-    expect(within(carte).getByTestId('choisir-fichiers')).not.toHaveAttribute(
-      'accept',
-      expect.stringMatching(/./),
-    );
+    // « Documents » ouvre l'explorateur de fichiers (aucun type image ou vidéo), « Galerie » la galerie.
+    const docs = within(carte).getByTestId('choisir-fichiers').getAttribute('accept') ?? '';
+    expect(docs).toContain('.pdf');
+    expect(docs).toContain('.docx');
+    expect(docs).not.toMatch(/image|video|\.jpg|\.mp4/);
+    expect(within(carte).getByTestId('choisir-galerie')).toHaveAttribute('accept', 'image/*,video/*');
+    expect(within(carte).getByRole('button', { name: 'Photo' })).toBeInTheDocument();
   });
 });

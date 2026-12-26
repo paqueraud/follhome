@@ -59,6 +59,7 @@ import {
 import {
   categorieTache,
   estPanorama,
+  filtreDocuments,
   extension,
   lireIdTache,
   jourDuMedia,
@@ -227,7 +228,7 @@ function Vignette({ m, className = '' }: { m: Media; className?: string }) {
 // ---------------------------------------------------------------------------
 // Ajout
 
-type Prise = 'photo' | 'video' | 'panorama' | 'import';
+type Prise = 'photo' | 'video' | 'panorama' | 'import' | 'galerie';
 
 function BoutonsAjout({
   c,
@@ -238,7 +239,16 @@ function BoutonsAjout({
 }) {
   const entrees = useRef<Partial<Record<Prise, HTMLInputElement | null>>>({});
   const [memo, setMemo] = useState(false);
-  const [camera, setCamera] = useState(false);
+  // L'appareil de l'application est une étape de l'historique : « retour » le ferme et
+  // ramène là où l'on était (la tâche, la rubrique), au lieu de quitter la page.
+  const location = useLocation();
+  const naviguer = useNavigate();
+  const camera = (location.state as { camera?: unknown } | null)?.camera === c.id;
+  const setCamera = (ouvert: boolean) => {
+    if (ouvert)
+      naviguer({ pathname: location.pathname, search: location.search }, { state: { camera: c.id } });
+    else if (camera) naviguer(-1);
+  };
   const [aidePanorama, setAidePanorama] = useState(false);
   const recevoir = (prise: Prise) => (e: ChangeEvent<HTMLInputElement>) => {
     const liste = [...(e.target.files ?? [])];
@@ -276,7 +286,9 @@ function BoutonsAjout({
       className="hidden"
       {...(p === 'import'
         ? { 'aria-label': `Choisir des fichiers pour « ${c.nom} »`, 'data-testid': 'choisir-fichiers' }
-        : { 'aria-hidden': true, 'data-testid': `prise-${p}` })}
+        : p === 'galerie'
+          ? { 'aria-label': `Choisir dans la galerie pour « ${c.nom} »`, 'data-testid': 'choisir-galerie' }
+          : { 'aria-hidden': true, 'data-testid': `prise-${p}` })}
       tabIndex={-1}
     />
   );
@@ -295,20 +307,37 @@ function BoutonsAjout({
   }
 
   if (c.genre === 'dossier') {
-    // Rubrique créée dans Drive : photos, vidéos et PDF.
+    // Rubrique créée dans Drive, pièces d'une tâche : photo, galerie, documents.
+    const petit =
+      'flex min-h-16 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-xs font-semibold';
     return (
-      <div className="flex gap-2">
-        <button type="button" onClick={() => ouvrir('import')} className={principal}>
-          <IconeAjout className="text-xl" />
-          Ajouter des fichiers
-        </button>
-        <button type="button" onClick={photo} className={second}>
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={photo}
+          className={`${petit} bg-teal-700 text-white dark:bg-teal-400 dark:text-slate-950`}
+        >
           <IconePhoto className="text-xl" />
-          Prendre une photo
+          Photo
         </button>
-        {/* Sans filtre : Android ouvre alors son choix complet (Fichiers, Drive, galerie) au lieu de
-            la seule galerie de photos ; le format est contrôlé après le choix. */}
-        {entree('import', '', { multiple: true })}
+        <button
+          type="button"
+          onClick={() => ouvrir('galerie')}
+          className={`${petit} ring-1 ring-teal-700/50 text-teal-900 dark:text-teal-200`}
+        >
+          <IconeVideo className="text-xl" />
+          Galerie
+        </button>
+        <button
+          type="button"
+          onClick={() => ouvrir('import')}
+          className={`${petit} ring-1 ring-teal-700/50 text-teal-900 dark:text-teal-200`}
+        >
+          <IconeDocument className="text-xl" />
+          Documents
+        </button>
+        {entree('galerie', 'image/*,video/*', { multiple: true })}
+        {entree('import', filtreDocuments(c), { multiple: true })}
         {entree('photo', 'image/*', { capture: true })}
         {appareil}
       </div>
@@ -739,13 +768,18 @@ function Corbeille({
   m,
   dessin,
   apres,
+  ouvert = false,
+  onAnnuler,
 }: {
   c: CategorieMedia;
   m: Media;
   dessin?: Media | undefined;
   apres: () => void;
+  /** Ouvre directement la confirmation (corbeille d'une vignette). */
+  ouvert?: boolean;
+  onAnnuler?: () => void;
 }) {
-  const [confirmer, setConfirmer] = useState(false);
+  const [confirmer, setConfirmer] = useState(ouvert);
   const [erreur, setErreur] = useState<string | null>(null);
   if (!confirmer) {
     return (
@@ -773,7 +807,10 @@ function Corbeille({
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          onClick={() => setConfirmer(false)}
+          onClick={() => {
+            setConfirmer(false);
+            onAnnuler?.();
+          }}
           className="min-h-11 flex-1 rounded-xl ring-1 ring-slate-300 dark:ring-slate-700"
         >
           Annuler
@@ -1236,8 +1273,9 @@ export function FicheMedia() {
 
 export function PiecesTache({ cat }: { cat: IdCategorie }) {
   const c = categorieTache(cat);
-  const { q, visibles, rubriqueInconnue } = useListeRubrique(cat);
+  const { q, visibles, dessins, rubriqueInconnue } = useListeRubrique(cat);
   const [refus, setRefus] = useState<string[]>([]);
+  const [aSupprimer, setASupprimer] = useState<string | null>(null);
   const carte = useRef<HTMLElement>(null);
   const location = useLocation();
   const defiler = (location.state as { defiler?: string } | null)?.defiler === VERS_PIECES.defiler;
@@ -1297,7 +1335,49 @@ export function PiecesTache({ cat }: { cat: IdCategorie }) {
         ) : visibles.length === 0 ? (
           <p className="text-sm text-slate-600 dark:text-slate-400">Aucune pièce jointe pour l’instant.</p>
         ) : (
-          <Grille c={c} fichiers={visibles} />
+          <>
+            <ul className="grid grid-cols-3 gap-1 sm:grid-cols-4">
+              {visibles.map((m) => (
+                <li key={m.id} className="relative">
+                  <Link
+                    to={lienFiche(c, m.id)}
+                    className="block overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-teal-600"
+                    aria-label={m.nom}
+                  >
+                    <Vignette m={m} className="aspect-square w-full" />
+                  </Link>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-600 dark:text-slate-400">{m.nom}</p>
+                  <button
+                    type="button"
+                    onClick={() => setASupprimer(m.id)}
+                    aria-label={`Supprimer « ${m.nom} »`}
+                    className="absolute top-0 right-0 flex size-10 items-start justify-end p-1"
+                  >
+                    <span className="flex size-7 items-center justify-center rounded-full bg-black/65 text-sm text-white">
+                      🗑
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {(() => {
+              const m = visibles.find((x) => x.id === aSupprimer);
+              if (!m) return null;
+              return (
+                <div className="mt-3">
+                  <Corbeille
+                    key={m.id}
+                    c={c}
+                    m={m}
+                    dessin={dessins.find((d) => d.nom === nomDessin(m.nom))}
+                    ouvert
+                    onAnnuler={() => setASupprimer(null)}
+                    apres={() => setASupprimer(null)}
+                  />
+                </div>
+              );
+            })()}
+          </>
         )}
       </div>
     </section>

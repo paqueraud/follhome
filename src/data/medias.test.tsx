@@ -180,7 +180,8 @@ describe('médias avec le script', () => {
     expect(within(onglets).getByRole('tab', { name: /Projections/ })).toBeInTheDocument();
     fireEvent.click(within(onglets).getByRole('tab', { name: /Plans/ }));
     expect(await screen.findByText(/Rien pour l’instant dans « Plans »/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ajouter des fichiers' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Documents' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Galerie' })).toBeInTheDocument();
   });
 
   it('refuse un format interdit avant tout appel', async () => {

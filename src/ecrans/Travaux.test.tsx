@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { creerReponseDemo } from '../../fixtures/demo.ts';
 import { reinitialiserEcritures } from '../data/ecritures.ts';
@@ -11,6 +11,21 @@ import { aujourdhuiParis } from '../data/temps.ts';
 import { FichePoste, ListeTravaux } from './Travaux.tsx';
 import { AjoutPosteTravaux, AjoutTacheTravaux } from './AjoutTravaux.tsx';
 import { ModifPosteTravaux } from './ModifTravaux.tsx';
+
+// Appareil de l'application simulé (l'appareil réel a ses propres tests).
+vi.mock('../composants/objectifs.ts', async (orig) => ({
+  ...(await orig<typeof import('../composants/objectifs.ts')>()),
+  appareilPossible: () => true,
+}));
+vi.mock('../composants/AppareilPhoto.tsx', () => ({
+  AppareilPhoto: ({ onFermer }: { onFermer: () => void }) => (
+    <div role="dialog" aria-label="Appareil photo">
+      <button type="button" onClick={onFermer}>
+        Fermer l’appareil
+      </button>
+    </div>
+  ),
+}));
 
 const LOT = '00 Préparation';
 const POSTE = 'Préparation – poste 1';
@@ -412,9 +427,64 @@ describe('pièces jointes d’une tâche (démonstration)', () => {
       },
       { timeout: 4000 },
     );
+    // Suppression depuis la carte : corbeille de la vignette, puis confirmation.
+    fireEvent.click(within(region()).getByRole('button', { name: 'Supprimer « Devis entreprise.docx »' }));
+    fireEvent.click(within(region()).getByRole('button', { name: 'Confirmer' }));
+    await waitFor(
+      () => {
+        expect(within(region()).queryByRole('link', { name: 'Devis entreprise.docx' })).toBeNull();
+        expect(within(region()).getByText('Aucune pièce jointe pour l’instant.')).toBeInTheDocument();
+      },
+      { timeout: 4000 },
+    );
     fireEvent.change(within(region()).getByTestId('choisir-fichiers'), {
       target: { files: [new File(['x'], 'plan.dwg', { type: '' })] },
     });
     expect(await within(region()).findByRole('alert')).toHaveTextContent('plan.dwg : Format refusé');
+  });
+});
+
+describe('appareil photo d’une tâche', () => {
+  function RetourSysteme() {
+    const naviguer = useNavigate();
+    return (
+      <button type="button" onClick={() => void naviguer(-1)}>
+        Retour du téléphone
+      </button>
+    );
+  }
+  const rendre = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/travaux', FICHE]} initialIndex={1}>
+          <RetourSysteme />
+          <Routes>
+            <Route path="/travaux" element={<ListeTravaux />} />
+            <Route path="/travaux/poste" element={<FichePoste />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+  it('« retour » ferme l’appareil et reste sur la tâche', async () => {
+    rendre();
+    const carte = await screen.findByRole('region', { name: 'Photos, vidéos et documents' });
+    fireEvent.click(within(carte).getByRole('button', { name: 'Photo' }));
+    expect(await screen.findByRole('dialog', { name: 'Appareil photo' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retour du téléphone' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Appareil photo' })).toBeNull());
+    expect(screen.getByRole('heading', { name: POSTE })).toBeInTheDocument();
+  });
+
+  it('le bouton de fermeture de l’appareil reste aussi sur la tâche', async () => {
+    rendre();
+    const carte = await screen.findByRole('region', { name: 'Photos, vidéos et documents' });
+    fireEvent.click(within(carte).getByRole('button', { name: 'Photo' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Fermer l’appareil' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Appareil photo' })).toBeNull());
+    expect(screen.getByRole('heading', { name: POSTE })).toBeInTheDocument();
+    // Un second « retour » mène bien à la liste des travaux (pas d'étape en trop).
+    fireEvent.click(screen.getByRole('button', { name: 'Retour du téléphone' }));
+    expect(await screen.findByRole('heading', { name: /Travaux/ })).toBeInTheDocument();
   });
 });

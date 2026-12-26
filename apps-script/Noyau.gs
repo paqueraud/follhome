@@ -2169,6 +2169,16 @@ var Noyau = (function(exports) {
 		txt: "text/plain",
 		csv: "text/csv"
 	};
+	/**
+	* Filtre du bouton « Documents » : les extensions de la rubrique qui ne sont ni photo, ni vidéo,
+	* ni son, ni dessin, avec leur type MIME. Sans image/* ni video/*, Android ouvre directement
+	* son explorateur de fichiers au lieu de l'appareil photo ou de la galerie.
+	*/
+	function filtreDocuments(c) {
+		const docs = c.extensions.filter((x) => !EXTENSIONS_PHOTO.includes(x) && !EXTENSIONS_VIDEO.includes(x) && !EXTENSIONS_AUDIO.includes(x) && x !== "dessin" && x !== "glb");
+		const mimes = docs.map((x) => MIMES[x] ?? (x === EXTENSION_PDF ? "application/pdf" : "")).filter(Boolean);
+		return [...docs.map((x) => `.${x}`), ...new Set(mimes)].join(",");
+	}
 	function mimePour(nom, mimeNavigateur = "") {
 		const ext = extension(nom);
 		if (ext === "glb") return "model/gltf-binary";
@@ -2998,6 +3008,7 @@ var Noyau = (function(exports) {
 	exports.estTableauConnu = estTableauConnu;
 	exports.estVide = estVide;
 	exports.extension = extension;
+	exports.filtreDocuments = filtreDocuments;
 	exports.filtrerEcheancier = filtrerEcheancier;
 	exports.filtrerSynthese = filtrerSynthese;
 	exports.formuleRepere = formuleRepere;

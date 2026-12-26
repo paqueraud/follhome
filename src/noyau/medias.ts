@@ -367,6 +367,24 @@ const MIMES: Record<string, string> = {
   csv: 'text/csv',
 };
 
+/**
+ * Filtre du bouton « Documents » : les extensions de la rubrique qui ne sont ni photo, ni vidéo,
+ * ni son, ni dessin, avec leur type MIME. Sans image/* ni video/*, Android ouvre directement
+ * son explorateur de fichiers au lieu de l'appareil photo ou de la galerie.
+ */
+export function filtreDocuments(c: Pick<CategorieMedia, 'extensions'>): string {
+  const docs = c.extensions.filter(
+    (x) =>
+      !EXTENSIONS_PHOTO.includes(x) &&
+      !EXTENSIONS_VIDEO.includes(x) &&
+      !EXTENSIONS_AUDIO.includes(x) &&
+      x !== EXTENSION_DESSIN &&
+      x !== 'glb',
+  );
+  const mimes = docs.map((x) => MIMES[x] ?? (x === EXTENSION_PDF ? 'application/pdf' : '')).filter(Boolean);
+  return [...docs.map((x) => `.${x}`), ...new Set(mimes)].join(',');
+}
+
 export function mimePour(nom: string, mimeNavigateur = ''): string {
   const ext = extension(nom);
   if (ext === 'glb') return 'model/gltf-binary';
